@@ -62,9 +62,7 @@ struct BlipView: View {
                 .frame(height: 24)
                 .disabled(!receiver.connected)
 
-            Button { receiver.pairParsec?() } label: {
-                Label("Pair Parsec", systemImage: "qrcode.viewfinder")
-            }
+            Button("Pair Parsec") { receiver.pairParsec?() }
             .controlSize(.small)
             .fixedSize()
             .disabled(!receiver.connected || receiver.pairParsec == nil)
