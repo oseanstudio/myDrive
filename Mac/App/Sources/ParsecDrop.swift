@@ -1,12 +1,12 @@
 import AppKit
 import CoreGraphics
+import UniformTypeIdentifiers
 
 @MainActor final class ParsecDrop {
-    private struct Session: Equatable {
+    private struct Session: Hashable {
         let window: CGWindowID
         let process: pid_t
         let launched: Date?
-        let title: String?
     }
 
     private struct Route {
@@ -32,9 +32,9 @@ import CoreGraphics
     private var startPoint: CGPoint?
     private var sourceProcess: pid_t?
     private var candidate: Session?
-    private var badgeTask: Task<Void, Never>?
-    private var probedBadge = false
-    private var detectedPeer: (id: String, until: Date)?
+    private var screenshotPairs: [Session: (owner: String, peer: String)] = [:]
+    private var frontWindowAtPopupOpen: Session?
+    private var pairing = false
     private var hoverSince = Date.distantFuture
     private var shown: Route?
     private var lastPressed = Date.distantPast
@@ -48,8 +48,98 @@ import CoreGraphics
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
         panel.contentView = target
         target.canDrop = { [weak self] choose in self?.canSend(choose: choose) == true }
-        target.fileEntered = { [weak self] in self?.confirmFileDrag() }
         target.receive = { [weak self] urls, choose in self?.send(urls, choose: choose) == true }
+    }
+
+    func rememberFrontWindow() {
+        // Keep the target if opening the menu exits a fullscreen Space.
+        frontWindowAtPopupOpen = receiver.connected && NSWorkspace.shared.runningApplications.contains(where: Self.isParsec)
+            ? window(at: nil)?.0 : nil
+    }
+
+    func pairFromScreenshot(allowRememberedWindow: Bool) {
+        let owner = receiver.recipientOwner
+        guard receiver.connected, !owner.isEmpty, !pairing else { return }
+        pruneScreenshotPairs(owner: owner)
+        let remembered = allowRememberedWindow ? frontWindowAtPopupOpen : nil
+        guard let session = remembered ?? window(at: nil)?.0, isOpen(session) else {
+            showPairingError("Bring the Parsec window you want to pair into view, then try again.")
+            return
+        }
+        pairing = true
+        Task {
+            defer { pairing = false }
+            guard let screenshot = chooseScreenshot(for: session), owner == receiver.recipientOwner else { return }
+            let values: [String]
+            do {
+                values = try await Task.detached(priority: .userInitiated) { try ParsecBadge.read(screenshot) }.value
+            } catch {
+                showPairingError("myDrive couldn’t read that image. Try a new screenshot of the myDrive badge.")
+                return
+            }
+            guard owner == receiver.recipientOwner else { return }
+            let recipients = badgeRecipients
+            guard let matchedID = ParsecBadge.match(values, owner: owner, recipients: recipients.map(\.peer)),
+                  let peer = recipients.first(where: { $0.peer.lowercased() == matchedID }) else {
+                showPairingError("Take a fresh screenshot showing one myDrive QR badge from a device listed in Blip.")
+                return
+            }
+
+            let confirmation = NSAlert()
+            confirmation.messageText = "Pair with \(receiver.recipientLabel(peer))?"
+            confirmation.informativeText = "This adds a named drop target to the Parsec window you brought forward."
+            confirmation.addButton(withTitle: "Pair Window")
+            confirmation.addButton(withTitle: "Cancel")
+            guard confirmation.runModal() == .alertFirstButtonReturn, receiver.recipientOwner == owner else { return }
+            guard isOpen(session) else {
+                showPairingError("That Parsec window closed. Open the session again and take a fresh screenshot.")
+                return
+            }
+            screenshotPairs[session] = (owner, matchedID)
+        }
+    }
+
+    private func chooseScreenshot(for session: Session) -> ParsecBadge.Screenshot? {
+        let prompt = NSAlert()
+        prompt.messageText = "Pair Parsec Window"
+        prompt.informativeText = "Use a fresh screenshot of the myDrive QR badge in your frontmost Parsec window. To copy the badge to your clipboard, press Control–Shift–Command–4 and select the badge."
+        let paste = prompt.addButton(withTitle: "Paste Screenshot")
+        paste.keyEquivalent = "v"
+        paste.keyEquivalentModifierMask = .command
+        prompt.addButton(withTitle: "Choose Image…")
+        prompt.addButton(withTitle: "Cancel")
+        let canForget = screenshotPairs[session] != nil
+        if canForget { prompt.addButton(withTitle: "Forget Pairing") }
+        let response = prompt.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            let clipboard = NSPasteboard.general
+            guard let data = clipboard.data(forType: .png) ?? clipboard.data(forType: .tiff) else {
+                showPairingError("No screenshot was found on the clipboard. Copy the badge or choose a saved screenshot.")
+                return nil
+            }
+            return .clipboard(data)
+        case .alertSecondButtonReturn:
+            let panel = NSOpenPanel()
+            panel.title = "Choose Parsec Screenshot"
+            panel.prompt = "Use Screenshot"
+            panel.allowedContentTypes = [.image]
+            guard panel.runMyDrivePicker() == .OK, let url = panel.url else { return nil }
+            return .file(url)
+        default:
+            if canForget, response.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1 {
+                screenshotPairs.removeValue(forKey: session)
+            }
+            return nil
+        }
+    }
+
+    private func showPairingError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t pair Parsec window"
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     func connect(_ peer: BlipPeer, edit: Bool) {
@@ -124,9 +214,8 @@ import CoreGraphics
     private func route(for session: Session) -> Route {
         let owner = receiver.recipientOwner
         let peer: BlipPeer?
-        if candidate == session, receiver.parsecAutomaticMatching,
-           let detectedPeer, detectedPeer.until > Date() {
-            peer = badgeRecipients.first { $0.peer.lowercased() == detectedPeer.id }
+        if let pair = screenshotPairs[session], pair.owner == owner {
+            peer = badgeRecipients.first { $0.peer.lowercased() == pair.peer }
         } else if let connection, !connection.app.isTerminated, connection.owner == owner,
            connection.app.processIdentifier == session.process, connection.app.launchDate == session.launched {
             peer = (receiver.recipients + receiver.people + receiver.directoryRecipients)
@@ -140,14 +229,14 @@ import CoreGraphics
     func beginPointerPress() {
         guard receiver.connected, !receiver.sending, !receiver.preparingSend,
               NSWorkspace.shared.runningApplications.contains(where: Self.isParsec) else { return }
+        pruneScreenshotPairs(owner: receiver.recipientOwner)
         let point = NSEvent.mouseLocation
         idlePoint = point
         startPoint = point
         // The same screen coordinates can belong to Finder before a Space switch
         // and to fullscreen Parsec after it. Track the source process.
         sourceProcess = window(at: point)?.0.process
-        probedBadge = false
-        clearCandidate()
+        candidate = nil
         hide()
         start()
     }
@@ -156,7 +245,8 @@ import CoreGraphics
         timer?.invalidate()
         timer = nil
         shown = nil
-        clearCandidate()
+        candidate = nil
+        screenshotPairs.removeAll()
         connection = nil
         panel.orderOut(nil)
     }
@@ -177,7 +267,7 @@ import CoreGraphics
             startPoint = nil
             sourceProcess = nil
             if now.timeIntervalSince(lastPressed) > 0.3 {
-                clearCandidate()
+                candidate = nil
                 hide()
                 timer?.invalidate()
                 timer = nil
@@ -189,12 +279,11 @@ import CoreGraphics
         guard let startPoint, hypot(point.x - startPoint.x, point.y - startPoint.y) >= 20,
               NSApp.modalWindow == nil, receiver.connected, !receiver.sending, !receiver.preparingSend,
               let (session, bounds) = window(at: point), sourceProcess != session.process else {
-            clearCandidate()
+            candidate = nil
             hide()
             return
         }
         if candidate != session {
-            clearCandidate()
             hide()
             candidate = session
             hoverSince = now
@@ -228,31 +317,30 @@ import CoreGraphics
         }
     }
 
-    private func confirmFileDrag() {
-        guard !probedBadge, let shown, shown.owner == receiver.recipientOwner,
-              candidate == shown.session, receiver.parsecAutomaticMatching,
-              CGPreflightScreenCaptureAccess() else { return }
-        probeBadge(shown.session, owner: shown.owner)
-    }
-
-    private func probeBadge(_ session: Session, owner: String) {
-        probedBadge = true
-        badgeTask = Task { [weak self] in
-            let values = await ParsecBadge.capture(window: session.window, process: session.process)
-            guard let self, !Task.isCancelled, self.candidate == session else { return }
-            self.badgeTask = nil
-            guard self.receiver.recipientOwner == owner, self.receiver.parsecAutomaticMatching,
-                  let peer = ParsecBadge.match(values, owner: owner,
-                                              recipients: self.badgeRecipients.map(\.peer)) else { return }
-            self.detectedPeer = (peer, .now.addingTimeInterval(8))
+    private func pruneScreenshotPairs(owner: String) {
+        guard !screenshotPairs.isEmpty else { return }
+        let open = windowOwners(.optionAll)
+        screenshotPairs = screenshotPairs.filter { key, pair in
+            pair.owner == owner && open.contains(where: { $0.id == key.window && $0.process == key.process })
         }
     }
 
-    private func clearCandidate() {
-        candidate = nil
-        badgeTask?.cancel()
-        badgeTask = nil
-        detectedPeer = nil
+    private func isOpen(_ session: Session) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: session.process), app.launchDate == session.launched,
+              Self.isParsec(app) else { return false }
+        return windowOwners(.optionIncludingWindow, session.window).contains {
+            $0.id == session.window && $0.process == session.process
+        }
+    }
+
+    private func windowOwners(_ options: CGWindowListOption, _ relativeTo: CGWindowID = kCGNullWindowID)
+        -> [(id: CGWindowID, process: pid_t)] {
+        let list = CGWindowListCopyWindowInfo(options, relativeTo) as? [[String: Any]] ?? []
+        return list.compactMap { row in
+            guard let process = row[kCGWindowOwnerPID as String] as? pid_t,
+                  let id = row[kCGWindowNumber as String] as? CGWindowID else { return nil }
+            return (id, process)
+        }
     }
 
     private func hide() {
@@ -287,11 +375,11 @@ import CoreGraphics
             app.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() == "parsec"
     }
 
-    private func window(at point: CGPoint) -> (Session, CGRect)? {
+    // Without a point, find the frontmost Parsec window in the current Space.
+    private func window(at point: CGPoint?) -> (Session, CGRect)? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         let top = NSScreen.screens.first?.frame.maxY ?? 0
-        let screen = NSScreen.screens.first { $0.frame.contains(point) }
         for row in list {
             guard let layer = row[kCGWindowLayer as String] as? Int, layer >= 0,
                   let id = row[kCGWindowNumber as String] as? CGWindowID, Int(id) != panel.windowNumber,
@@ -299,14 +387,20 @@ import CoreGraphics
                   let raw = row[kCGWindowBounds as String] as? [String: Any],
                   let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary) else { continue }
             let frame = CGRect(x: bounds.minX, y: top - bounds.maxY, width: bounds.width, height: bounds.height)
-            guard frame.contains(point) else { continue }
+            if let point, !frame.contains(point) { continue }
+            if point == nil, frame.width < 120 || frame.height < 90 { continue }
             // Fullscreen surfaces can sit above the normal window layer.
             if layer > 0 {
-                guard let screen, frame.contains(screen.frame.insetBy(dx: 10, dy: 10)) else { continue }
+                guard NSScreen.screens.contains(where: { screen in
+                    (point.map { screen.frame.contains($0) } ?? true) &&
+                        frame.contains(screen.frame.insetBy(dx: 10, dy: 10))
+                }) else { continue }
             }
-            guard let app = NSRunningApplication(processIdentifier: pid), Self.isParsec(app) else { return nil }
-            let title = (row[kCGWindowName as String] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            return (Session(window: id, process: pid, launched: app.launchDate, title: title), frame)
+            guard let app = NSRunningApplication(processIdentifier: pid), Self.isParsec(app) else {
+                if point != nil { return nil }
+                continue
+            }
+            return (Session(window: id, process: pid, launched: app.launchDate), frame)
         }
         return nil
     }
@@ -317,7 +411,6 @@ import CoreGraphics
     let computer = NSTextField(labelWithString: "")
     private let directLabel = NSTextField(labelWithString: "")
     private var directCursor: CGPoint?
-    var fileEntered: () -> Void = {}
     var canDrop: (Bool) -> Bool = { _ in false }
     var receive: ([URL], Bool) -> Bool = { _, _ in false }
 
@@ -377,7 +470,6 @@ import CoreGraphics
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]), canDrop(choosingRecipient(sender)) else { return [] }
-        fileEntered()
         return .copy
     }
 

@@ -1,6 +1,7 @@
 // --diagnose <dir>: runs the self-test without user interaction, renders the
 // popup fixtures to PNG, and writes report.json. Mirrors Windows/App/Diagnostics.cs.
 import AppKit
+import CoreImage
 import SwiftUI
 
 enum Diagnostics {
@@ -15,7 +16,7 @@ enum Diagnostics {
                 guard PopupViewKind.tabs.prefix(2).map(\.label) == ["Blip", "Syncthing"] else {
                     throw BlipReceiverError.message("The view tabs must start with Blip and Syncthing.")
                 }
-                try checkParsecBadge()
+                try checkParsecBadge(directory: directory)
                 try checkBlipSignInPaste()
                 try checkFieldEditShortcuts()
                 let failedSync = Snapshot(from: ["folders": [
@@ -280,7 +281,7 @@ enum Diagnostics {
         return report
     }
 
-    private static func checkParsecBadge() throws {
+    private static func checkParsecBadge(directory: URL) throws {
         let account = "11111111-1111-4111-8111-111111111111"
         let local = "22222222-2222-4222-8222-222222222222"
         let remote = "33333333-3333-4333-8333-333333333333"
@@ -300,8 +301,29 @@ enum Diagnostics {
               ParsecBadge.match([contact], owner: owner, recipients: [expected], now: now) == nil,
               ParsecBadge.match([contact, valid], owner: owner, recipients: [expected, contactPeer], now: now) == nil,
               ParsecBadge.match([code(account, local, 100)], owner: owner, recipients: [owner], now: now) == nil,
-              ParsecBadge.match([code(account, remote, 90)], owner: owner, recipients: [expected], now: now) == nil else {
+              ParsecBadge.match([code(account, remote, 89)], owner: owner, recipients: [expected], now: now) == nil else {
             throw BlipReceiverError.message("Parsec badge matching accepted an ambiguous, stale or unrelated device.")
+        }
+
+        guard let code = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data(valid.utf8)])?.outputImage else {
+            throw BlipReceiverError.message("Could not generate a Parsec screenshot fixture.")
+        }
+        let image = code.transformed(by: CGAffineTransform(scaleX: 6, y: 6))
+        let background = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: image.extent.insetBy(dx: -24, dy: -24))
+        let padded = image.composited(over: background)
+        guard let rendered = CIContext().createCGImage(padded, from: padded.extent),
+              let png = NSBitmapImageRep(cgImage: rendered).representation(using: .png, properties: [:]) else {
+            throw BlipReceiverError.message("Could not render a Parsec screenshot fixture.")
+        }
+        let file = directory.appendingPathComponent("parsec-screenshot-fixture.png")
+        try png.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let screenshots: [ParsecBadge.Screenshot] = [.clipboard(png), .file(file)]
+        for screenshot in screenshots {
+            let values = try ParsecBadge.read(screenshot)
+            guard ParsecBadge.match(values, owner: owner, recipients: [expected], now: now) == expected else {
+                throw BlipReceiverError.message("Local Parsec screenshot decoding did not identify the expected device.")
+            }
         }
     }
 

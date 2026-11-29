@@ -33,6 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appState.blip.connectParsec = { [weak self] peer, edit in
             self?.parsecDrop.connect(peer, edit: edit)
         }
+        appState.blip.pairParsec = { [weak self] in
+            guard let self else { return }
+            self.parsecDrop.pairFromScreenshot(allowRememberedWindow: self.popover.isShown)
+        }
         SingleInstance.install { [weak self] in self?.showPopover() }
         setupStatusItem()
         setupPopover()
@@ -263,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = statusItem?.button else { return }
         adoptBlipNotice()
         if popover.isShown { return }
+        parsecDrop.rememberFrontWindow()
         if target == nil, appState.busy == nil, appState.dialog == nil, fullWindow?.isVisible != true {
             appState.view = .transfers
         }

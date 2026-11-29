@@ -45,8 +45,8 @@ struct BlipQueuedSend: Codable, Identifiable {
     @Published private(set) var people: [BlipPeer] = []
     @Published var transfers: [BlipTransfer] = []
     @Published var problem: String?
-    @Published private(set) var parsecAutomaticMatching = PrefStore.shared.preferences.parsecAutomaticMatching ?? false
     var connectParsec: ((BlipPeer, Bool) -> Void)?
+    var pairParsec: (() -> Void)?
     @Published private(set) var policy = BlipPolicy()
     @Published var autoOpen = PrefStore.shared.preferences.blipAutoOpenLinks
     @Published private(set) var backgroundEnabled = PrefStore.shared.preferences.blipBackgroundReceiving ?? true
@@ -835,12 +835,6 @@ struct BlipQueuedSend: Codable, Identifiable {
             }
         }
     }
-    func setParsecAutomaticMatching(_ enabled: Bool) {
-        parsecAutomaticMatching = enabled
-        PrefStore.shared.update { $0.parsecAutomaticMatching = enabled }
-        if enabled && !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
-    }
-
     func setAutoOpen(_ value: Bool) { autoOpen=value;PrefStore.shared.update{$0.blipAutoOpenLinks=value};session="" }
     func setDownloadDirectory(_ selection: URL?) throws {
         let folder = selection?.resolvingSymlinksInPath().standardizedFileURL

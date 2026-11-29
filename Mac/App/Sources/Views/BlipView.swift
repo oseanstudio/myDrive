@@ -61,6 +61,14 @@ struct BlipView: View {
             })) { receiver.suggestRecipients(query, immediate: true) }
                 .frame(height: 24)
                 .disabled(!receiver.connected)
+
+            Button { receiver.pairParsec?() } label: {
+                Label("Pair Parsec", systemImage: "qrcode.viewfinder")
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(!receiver.connected || receiver.pairParsec == nil)
+            .help("Pair a Parsec window from a screenshot")
         }
     }
 
