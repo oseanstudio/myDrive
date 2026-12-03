@@ -74,7 +74,7 @@ private final class BlipNoticePanel: NSPanel {
         )
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .background {
             GeometryReader { geometry in
@@ -168,6 +168,7 @@ struct BlipReceiveNoticeView: View {
             if let transfer = receiver.transfers.first(where: { $0.id == id }) {
                 if transfer.confirmed {
                     BlipReceivedFileView(transfer: transfer, header: identity(transfer), fixturePreview: fixturePreview,
+                                         receiveRoots: receiver.receivedDirectoryRoots,
                                          onAction: onDismiss, onActionError: onActionError)
                         .id(transfer.id)
                 } else {
@@ -202,7 +203,7 @@ struct BlipReceiveNoticeView: View {
                 .font(.system(size: 13, weight: .semibold)).lineLimit(1)
             Text(receiver.autoCopiedTransferID == id ? "Copied" : statusText(transfer))
                 .font(.system(size: 11, weight: .medium))
-                .opacity(0.84).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(.secondary).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 0)
             Button(action: onDismiss) {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))

@@ -599,7 +599,21 @@ impl Api {
                 self.call("POST", &["rest", "db", "scan"], &[("folder", id)], None)?;
                 Ok(Value::Null)
             }
-            "errors" => self.folder_errors(id, false),
+            "errors" => {
+                if let Some(expected) = data["expected_path"].as_str() {
+                    let folder = self.folder(id)?;
+                    if expected.is_empty() || folder["path"].as_str() != Some(expected) {
+                        return Err("The folder location changed. Review the leftovers again.".into());
+                    }
+                    if folder["paused"] == true {
+                        return Err("Resume the folder before fixing leftovers.".into());
+                    }
+                    if let Some(reason) = unavailable_sync_root(&folder) {
+                        return Err(scan_failure(reason, 500));
+                    }
+                }
+                self.folder_errors(id, false)
+            }
             "events" => {
                 let since = data["since"].as_u64().unwrap_or(0);
                 let timeout_s = data["timeout_s"].as_u64().unwrap_or(5);

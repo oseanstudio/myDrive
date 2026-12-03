@@ -176,7 +176,15 @@ private final class BlipThumbnailReply:@unchecked Sendable {
         }
     }
     static func reveal(_ item:BlipReceivedItem,_ transfer:BlipTransfer)throws{NSWorkspace.shared.activateFileViewerSelecting([try url(item,transfer)])}
-    static func folder(_ item:BlipReceivedItem,_ transfer:BlipTransfer)throws{let file=try url(item,transfer);guard NSWorkspace.shared.open(item.is_directory ? file:file.deletingLastPathComponent()) else{throw BlipReceiverError.message("The received folder could not open.")}}
+    static func folder(_ item: BlipReceivedItem, _ transfer: BlipTransfer) throws {
+        let file = try url(item, transfer)
+        try openFolder(item.is_directory ? file : file.deletingLastPathComponent())
+    }
+    static func openFolder(_ folder: URL) throws {
+        guard NSWorkspace.shared.open(folder) else {
+            throw BlipReceiverError.message("The folder could not be opened in Finder.")
+        }
+    }
     static func openWith(_ app:URL?,item:BlipReceivedItem,transfer:BlipTransfer)throws {
         let file=try url(item,transfer);var chosen=app
         if chosen==nil{let picker=NSOpenPanel();picker.title="Choose application";picker.directoryURL=URL(fileURLWithPath:"/Applications");picker.allowedContentTypes=[.application];picker.canChooseDirectories=false;picker.allowsMultipleSelection=false;guard picker.runMyDrivePicker() == .OK else{return};chosen=picker.url}
@@ -188,6 +196,7 @@ private final class BlipThumbnailReply:@unchecked Sendable {
     let transfer: BlipTransfer
     let header: Header
     var fixturePreview:BlipFilePreview?=nil
+    var receiveRoots: [URL] = []
     var onAction: () -> Void = {}
     var onActionError: (String) -> Void = { _ in }
     @State private var selection=""
@@ -196,6 +205,17 @@ private final class BlipThumbnailReply:@unchecked Sendable {
     private var items:[BlipReceivedItem]{transfer.direction=="Incoming"&&transfer.confirmed ? Array((transfer.received_items ?? []).prefix(256)).sorted{$0.name<$1.name}:[]}
     private var selected:BlipReceivedItem?{items.first{$0.path==selection} ?? items.first}
     private var file:URL?{selected.flatMap{BlipReceivedPath.url($0,in:transfer)}}
+    private var finderFolder: URL? {
+        guard transfer.direction == "Incoming", transfer.confirmed else { return nil }
+        if let selected, let location = BlipReceivedPath.location(selected, in: transfer) {
+            let parent = location.deletingLastPathComponent()
+            if BlipReceivedPath.exists(parent, directory: true) { return parent }
+        }
+        if let legacyFolder = BlipReceivedPath.transferDirectory(transfer, under: receiveRoots) {
+            return legacyFolder
+        }
+        return receiveRoots.first.flatMap { BlipReceivedPath.exists($0, directory: true) ? $0 : nil }
+    }
     private func showActionError(_ error: Error) {
         message = error.localizedDescription
         onActionError(message)
@@ -211,6 +231,18 @@ private final class BlipThumbnailReply:@unchecked Sendable {
                 if try await BlipFileActions.copyItems([item], transfer: transfer) { onAction() }
             } catch { showActionError(error) }
         }
+    }
+    private func openInFinder() {
+        do {
+            if let selected, file != nil {
+                try BlipFileActions.reveal(selected, transfer)
+            } else if let folder = finderFolder {
+                try BlipFileActions.openFolder(folder)
+            } else {
+                throw BlipReceiverError.message("The received file and its folder are unavailable.")
+            }
+            onAction()
+        } catch { showActionError(error) }
     }
     private func actionMenu(_ item: BlipReceivedItem) -> some View {
         let location = file
@@ -235,7 +267,6 @@ private final class BlipThumbnailReply:@unchecked Sendable {
             Button("Copy Path") { act { try BlipFileActions.copy([item], transfer, paths: true) } }
             Divider()
             Button("Open Folder") { act { try BlipFileActions.folder(item, transfer) } }
-            Button("Show in Finder") { act { try BlipFileActions.reveal(item, transfer) } }
             Button("Quick Look") { act { if let location { BlipQuickLook.shared.show(location) } } }.disabled(isShortcut)
             if items.count > 1 {
                 Divider()
@@ -286,13 +317,14 @@ private final class BlipThumbnailReply:@unchecked Sendable {
     }
 
     var body: some View {
+        let location = file
         previewContent
             .frame(height: previewHeight)
             .overlay(alignment: .top) {
                 header.padding(.leading, 8).padding(.trailing, 3)
                     .padding(.vertical, 3)
-                    .background(.black.opacity(0.66), in: RoundedRectangle(cornerRadius: 8))
-                    .foregroundStyle(.white).padding(6)
+                    .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(6)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -312,20 +344,24 @@ private final class BlipThumbnailReply:@unchecked Sendable {
                             .font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                             .help(selected?.path ?? "")
                     }
-                    if let selected {
-                        HStack(spacing: 0) {
-                            Button("Open") { act { try BlipFileActions.open(selected, transfer) } }
-                            actionMenu(selected)
-                            Button(BlipFileKind.text(selected, at: file) ? "Copy Text" : "Copy") { copy(selected) }
-                                .padding(.leading, 6)
-                        }.disabled(file == nil)
+                    HStack(spacing: 6) {
+                        if let selected {
+                            HStack(spacing: 0) {
+                                Button("Open") { act { try BlipFileActions.open(selected, transfer) } }
+                                actionMenu(selected)
+                            }
+                            .disabled(location == nil)
+                            Button(BlipFileKind.text(selected, at: location) ? "Copy Text" : "Copy") { copy(selected) }
+                                .disabled(location == nil)
+                        }
+                        Button("Open in Finder", action: openInFinder)
+                            .disabled(location == nil && finderFolder == nil)
                     }
                     if !message.isEmpty { Text(message).font(.system(size: 11)).lineLimit(2) }
                 }
-                .controlSize(.small).environment(\.colorScheme, .dark)
-                .foregroundStyle(.white)
+                .controlSize(.small)
                 .padding(.horizontal, 7).padding(.vertical, 5)
-                .background(.black.opacity(0.66), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .padding(6)
             }
             .clipShape(RoundedRectangle(cornerRadius: 9))

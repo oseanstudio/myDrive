@@ -51,17 +51,26 @@ struct PopupRootView: View {
             }
             if let busy = app.busy {
                 Divider()
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(busy.label)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button("Cancel") { app.cancelOperation() }
-                        .font(.system(size: 11))
-                        .controlSize(.small)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(busy.label)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(busy.label)
+                        Spacer()
+                        Button("Cancel") { app.cancelOperation() }
+                            .font(.system(size: 11))
+                            .controlSize(.small)
+                    }
+                    Group {
+                        if let fraction = busy.progress { ProgressView(value: fraction) }
+                        else { ProgressView() }
+                    }
+                    .progressViewStyle(.linear)
+                    .controlSize(.small)
+                    .accessibilityLabel(busy.label)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -230,11 +239,14 @@ struct BannerRow: View {
                 Text(banner.title)
                     .font(.system(size: 11, weight: .semibold))
                     .lineLimit(1)
-                Text(banner.message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(4)
-                    .truncationMode(.middle)
+                if !banner.message.isEmpty {
+                    Text(banner.message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                        .help(banner.message)
+                }
             }
             Spacer(minLength: 4)
             Button {

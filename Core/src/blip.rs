@@ -387,7 +387,7 @@ impl Session {
                 let peer = transfer["peer"].as_str().unwrap_or_default();
                 let id = transfer["transfer_id"].as_str().unwrap_or_default();
                 if trusted.contains(peer) && !policy.accepted.contains(id) {
-                    self.request_acceptance(id)?;
+                    self.request_acceptance(id, true)?;
                     policy.accepted.insert(id.into());
                 }
             }
@@ -395,7 +395,7 @@ impl Session {
         Ok(())
     }
 
-    fn request_acceptance(&self, id: &str) -> Result<()> {
+    fn request_acceptance(&self, id: &str, isolate: bool) -> Result<()> {
         if !uuid(id) {
             return Err("invalid_transfer_id");
         }
@@ -410,11 +410,16 @@ impl Session {
             }
             create_plain_directory(&inbox).map_err(|_| "receive_downloads_unavailable")?;
         }
-        let destination = inbox.join(id);
-        #[cfg(target_os = "macos")]
-        mac::prepare_inbox(&destination)?;
-        #[cfg(not(target_os = "macos"))]
-        create_plain_directory(&destination).map_err(|_| "receive_downloads_unavailable")?;
+        let destination = if isolate {
+            let directory = inbox.join(id);
+            #[cfg(target_os = "macos")]
+            mac::prepare_inbox(&directory)?;
+            #[cfg(not(target_os = "macos"))]
+            create_plain_directory(&directory).map_err(|_| "receive_downloads_unavailable")?;
+            directory
+        } else {
+            inbox
+        };
         self.dispatch(
             "TransferAcceptanceRequested",
             [string(1, id), string(2, path_text(&destination)?)].concat(),
@@ -447,7 +452,11 @@ impl Session {
                 {
                     return Err("receive_policy_unconfirmed");
                 }
-                self.request_acceptance(id)?;
+                // The macOS unpacker resolves name collisions in the download folder.
+                // Relay packets still need their own location for custody checks.
+                let isolate = !cfg!(target_os = "macos")
+                    || crate::relay::is_transfer_packet(&activity::owner(&initial), item);
+                self.request_acceptance(id, isolate)?;
                 let deadline = Instant::now() + Duration::from_secs(5);
                 while Instant::now() < deadline {
                     let latest = self.snapshot()?;

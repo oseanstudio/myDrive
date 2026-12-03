@@ -218,11 +218,8 @@ struct ErrorsDialog: View {
                         Text(item.message)
                             .font(.system(size: 10))
                             .foregroundStyle(.red)
-                            .lineLimit(3)
-                            .help(item.message)
-                        if !item.advice.isEmpty {
-                            Text(item.advice).font(.system(size: 10)).foregroundStyle(.secondary)
-                        }
+                            .lineLimit(1)
+                            .help([item.message, item.advice].filter { !$0.isEmpty }.joined(separator: "\n"))
                     }
                     .padding(.vertical, 2)
                 }
@@ -638,7 +635,7 @@ struct RequestFixDialog: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Asks the other computer's myDrive to run a safe fix on its copy of this folder. The request travels inside the synced folder and runs only when the peer accepts it.")
+            Text("The other device must approve the fix.")
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
             Picker("Fix", selection: $fix) {
@@ -648,9 +645,6 @@ struct RequestFixDialog: View {
             }
             .font(.system(size: 12))
             .pickerStyle(.menu)
-            Text(fix.effect)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
             Picker("Device", selection: $deviceId) {
                 Text("Any device sharing the folder").tag(FixRequestStore.anyDevice)
                 ForEach(peers) { peer in

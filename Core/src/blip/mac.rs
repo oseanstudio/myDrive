@@ -459,8 +459,7 @@ mod tests {
             desktop: false,
         };
         let listener = UnixListener::bind(&session.socket).unwrap();
-        let destination = session.inbox.join(ID);
-        let accepted_path = destination.to_str().unwrap().to_owned();
+        let acceptance = [string(1, ID), string(2, session.inbox.to_str().unwrap())].concat();
         let auth = field(
             201,
             &[string(201, "test"), string(202, USER), string(204, DEVICE)].concat(),
@@ -481,7 +480,7 @@ mod tests {
             2,
             &[
                 string(1, "Studio.webloc"),
-                string(2, "downloads:myDrive/Studio.webloc"),
+                string(2, "downloads:myDrive/Studio 2.webloc"),
             ]
             .concat(),
         );
@@ -532,10 +531,9 @@ mod tests {
                     body.extend(bytes);
                 }
                 let response = if request == 4 {
-                    assert!(body.windows(ID.len()).any(|part| part == ID.as_bytes()));
                     assert!(body
-                        .windows(accepted_path.len())
-                        .any(|part| part == accepted_path.as_bytes()));
+                        .windows(acceptance.len())
+                        .any(|part| part == acceptance.as_slice()));
                     assert!(body
                         .windows(27)
                         .any(|part| part == b"TransferAcceptanceRequested"));
@@ -585,10 +583,12 @@ mod tests {
         args.command = "accept-manual".into();
         let result = client_command(&session, &args, None, Some(&owner)).unwrap();
         assert_eq!(result["phase"], "receiving_confirmed");
-        assert!(destination.is_dir());
+        assert!(session.inbox.is_dir());
+        assert!(!session.inbox.join(ID).exists());
         let after = session.snapshot().unwrap().poll();
         assert_eq!(after["transfers"][0]["transfer_id"], ID);
-        let link = home().unwrap().join("Downloads/myDrive/Studio.webloc");
+        let link = home().unwrap().join("Downloads/myDrive/Studio 2.webloc");
+        assert_eq!(after["transfers"][0]["item_names"][0], "Studio.webloc");
         assert_eq!(after["transfers"][0]["link_files"][0], json!(link));
         assert_eq!(fs::read_to_string(registration).unwrap(), DEVICE);
         server.join().unwrap();

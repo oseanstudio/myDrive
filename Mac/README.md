@@ -1,12 +1,16 @@
 # myDrive for macOS
 
-The native receive panel shows a preview and Open and Copy controls. Its action menu includes Open With, Copy Path, Open Folder, Show in Finder, and Quick Look. Images, text, PDFs and supported Quick Look formats use local previews. Other files show their native icon. Multiple received items have a picker. Completed incoming rows can reopen the panel.
+The native receive panel shows a preview with Open, Copy, and Open in Finder controls. Open in Finder selects the saved item when its path is available. Otherwise it opens the transfer folder for an older receipt or the configured downloads folder. The action menu includes Open With, Copy Path, Open Folder, and Quick Look. Images, text, PDFs and supported Quick Look formats use local previews. Other files show their native icon. Multiple received items have a picker. Completed incoming rows can reopen the panel.
+
+The Activity tab’s **Recent transfers** section shows sends and completed receives, newest first. Each known path has an **Open Folder** button. Expand a batch to see its individual paths. Older sends without a saved path show **Path unavailable**.
 
 myDrive keeps Blip available through a background helper after you quit the Blip app. Install Blip and sign in once. The helper uses the engine from Blip 1.2.8 build 20261029214736 and keeps the same account and device. Allow access to Blip data if macOS asks. **Send** shows **Ready in the background** when connected. Use **Open Blip** from the gear menu when you need the desktop app. The DMG contains only myDrive and its dependencies.
 
 Choose **Send…** in **Send** to select files or folders. The clipboard button or **+ → Paste and send…** works with copied files, folders, images, text, and links. Choose a recipient device and select **Send** to dispatch the transfer. Keep myDrive running for both Blip and Syncthing background checks.
 
-In **Send → Sender permissions**, approve each sender device that may open web links. The master browser switch defaults on, with empty approval lists. Auto-accept files and Auto-open web links are independent per-device choices. Previous incoming senders remain listed through a local account-scoped catalog; addresses/device identifiers provide fallbacks when desktop Blip has no device name. A separate native receiving panel shows live state/progress while the menu popup is closed. File approval accepts new incoming files and folders from that exact device. Link approval accepts link-only root shortcut transfers up to 16 files of 64 KiB each while the master browser switch is on. Unknown senders appear in myDrive's own Send view with **Receive**. Completed, approved HTTP/HTTPS shortcuts open once in the default browser. Received files go under `~/Downloads/myDrive/<transfer-id>/`; old completed history is skipped. Existing desktop Blip receive rules remain in effect independently, and it may still show its own notification.
+In **Send → Sender permissions**, approve each sender device that may open web links. The master browser switch defaults on, with empty approval lists. Auto-accept files and Auto-open web links are independent per-device choices. Previous incoming senders remain listed through a local account-scoped catalog; addresses/device identifiers provide fallbacks when desktop Blip has no device name. A separate native receiving panel shows live state/progress while the menu popup is closed. File approval accepts new incoming files and folders from that exact device. Link approval accepts link-only root shortcut transfers up to 16 files of 64 KiB each while the master browser switch is on. Unknown senders appear in myDrive's own Send view with **Receive**. Completed, approved HTTP/HTTPS shortcuts open once in the default browser. Old completed history is skipped.
+
+Direct Blip transfers accepted by myDrive land in your selected download folder, `~/Downloads/myDrive` by default. Sent folders keep their names and structure. Blip resolves name conflicts with numbered filenames. The official Blip app uses its own download location for transfers it accepts.
 
 The GitHub workflow builds on an Apple Silicon macOS runner, runs native folder, preference, policy and local socket fixtures, checks signing and dynamic dependencies, and packages the app with the pinned Create macOS DMG action. This preview is ad-hoc signed, without Developer ID notarization. Actual Mac Blip interoperability and live browser/receive behavior need testing on your Mac; isolated tests do not establish a successful real transfer. The protocol is experimental and may change with Blip updates.
 
@@ -58,7 +62,8 @@ Attention cards say what is wrong, not just that something failed. The error
 text from Syncthing is classified into a plain-language summary with fixes:
 
 - "directory has been deleted on a remote device but is not empty" →
-  **Delete leftovers here** (confirmation first) + rescan.
+  **Trash leftovers…** opens a confirmation in the same row. myDrive moves the
+  reviewed folders to Trash, rescans, and refreshes the error list.
 - Disk full, permissions, missing volumes, open-file limits → rescan-style
   fixes with an explanation of what to do first.
 - Peer-side problems → **Ask the other device**.

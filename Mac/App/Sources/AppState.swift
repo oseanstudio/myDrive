@@ -34,8 +34,16 @@ enum StatusTint {
 }
 
 struct BusyState {
-    let label: String
+    var label: String
     let task: Task<Void, Never>
+    var progress: Double? = nil
+}
+
+struct LeftoverReview: Sendable {
+    let id = UUID()
+    let folderID: String
+    let root: String
+    var paths: [String]? = nil
 }
 
 struct Banner: Identifiable {
@@ -104,7 +112,9 @@ enum DialogKind: Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var view: PopupViewKind = .transfers
+    @Published var view: PopupViewKind = .transfers {
+        didSet { if oldValue != view { cancelLeftoverReview() } }
+    }
     @Published var bookmarks: [Bookmark] = [] {
         didSet {
             SmbMonitor.shared.bookmarks = bookmarks
@@ -126,7 +136,9 @@ final class AppState: ObservableObject {
     @Published var installingAppUpdate = false
     @Published private var preparedUpdatePath: String?
     @Published private var applyingAppUpdate = false
-    @Published var dialog: DialogKind?
+    @Published var dialog: DialogKind? {
+        didSet { if dialog != nil { cancelLeftoverReview() } }
+    }
     @Published var syncBrowse: SyncBrowseState?
     @Published var storageBrowse: StorageBrowseState?
     @Published var syncInfo: SyncInfoState?
@@ -134,6 +146,7 @@ final class AppState: ObservableObject {
     @Published private(set) var syncAttentionReport: JSON = [:]
     @Published private(set) var syncAttentionLoading = false
     @Published private(set) var syncAttentionFailure: String?
+    @Published private(set) var leftoverReview: LeftoverReview?
     private var syncInfoBack: PopupViewKind = .sync
     @Published var syncInfoLoading = false
     @Published var syncInfoFailure: String?
@@ -245,7 +258,7 @@ final class AppState: ObservableObject {
     }
 
     var statusTitle: String {
-        if let snapshotError { return "Syncthing unavailable" }
+        if snapshotError != nil { return "Syncthing unavailable" }
         guard let snapshot else { return "Checking changes…" }
         let count = foldersNeedingAttention.count
         if count > 0 {
@@ -418,7 +431,7 @@ final class AppState: ObservableObject {
 
     func refreshIfStale() async {
         let age = Date().timeIntervalSince(lastSnapshotAt)
-        let visibleSync = (popoverVisible || updateWindowIsVisible()) && view == .sync
+        let visibleSync = (popoverVisible || updateWindowIsVisible()) && view.tab == .sync
         let now = Date()
         let due = snapshot?.folders.contains { ($0.pausedUntil ?? .distantFuture) <= now } ?? false
         let budget = visibleSync || due ? 20.0 : 120.0
@@ -457,6 +470,11 @@ final class AppState: ObservableObject {
             let fresh = try await syncthing.snapshot()
             snapshot = fresh
             snapshotError = nil
+            if let review = leftoverReview, !fresh.folders.contains(where: {
+                $0.id == review.folderID && $0.path == review.root && !$0.paused && $0.hasError
+            }) {
+                cancelLeftoverReview()
+            }
             AttentionCenter.myDeviceId = fresh.devices.first(where: { $0.isLocal })?.deviceID ?? ""
             async let folderErrorTask: Void = loadFolderErrors(for: fresh)
             async let fixRequestTask: Void = scanFixRequests()
@@ -466,6 +484,9 @@ final class AppState: ObservableObject {
         }
         lastSnapshotAt = Date()
         recomputeAttention()
+        if view == .syncAttention, popoverVisible || updateWindowIsVisible() {
+            refreshSyncAttention(refreshSnapshot: false)
+        }
     }
 
     /// Fetches the real error text for erroring folders so the attention cards
@@ -568,9 +589,10 @@ final class AppState: ObservableObject {
 
     // MARK: - Operation runner
 
-    func perform(_ label: String, connection: String = "myDrive",
+    func perform(_ label: String, connection: String = "myDrive", repair: Bool = false,
                  _ operation: @escaping () async throws -> Void) {
         guard busy == nil else { return }
+        if repair { banner = nil }
         let task = Task { [weak self] in
             guard let self else { return }
             var success = true
@@ -580,17 +602,25 @@ final class AppState: ObservableObject {
             } catch is CancellationError {
                 success = false
                 detail = "Canceled"
-                self.showBanner(.info, "Operation canceled", "The transfer stopped. To resume an SMB copy, retry with the same file and destination.")
+                self.showBanner(.info, "Operation canceled", repair ? "" :
+                    "The transfer stopped. To resume an SMB copy, retry with the same file and destination.")
             } catch {
                 success = false
                 detail = Self.errorText(error)
-                self.showBanner(.error, "Something needs attention", detail)
+                self.showBanner(.error, repair ? "Fix needs attention" : "Something needs attention", detail)
             }
             self.busy = nil
             self.log.append(ActivityEntry(operation: label, connection: connection, detail: detail, success: success))
             self.activity = log.activity
         }
         busy = BusyState(label: label, task: task)
+    }
+
+    private func repairProgress(_ label: String, progress: Double? = nil) {
+        guard var operation = busy else { return }
+        operation.label = label
+        operation.progress = progress
+        busy = operation
     }
 
     func cancelOperation() {
@@ -608,7 +638,7 @@ final class AppState: ObservableObject {
     // MARK: - Syncthing fixes
 
     func pauseFolder(_ folder: SyncthingFolder, paused: Bool) {
-        perform(paused ? "Pause \(folder.displayName)" : "Resume \(folder.displayName)") {
+        perform(paused ? "Pause \(folder.displayName)" : "Resume \(folder.displayName)", repair: !paused) {
             _ = try await self.syncthing.call("pause", payload: ["folder_id": folder.id, "paused": paused])
             await self.refreshSnapshot()
         }
@@ -657,16 +687,9 @@ final class AppState: ObservableObject {
 
     func rescanFolder(_ id: String) {
         let label = snapshot?.folders.first { $0.id == id }?.displayName ?? id
-        perform("Rescan \(label)") {
-            _ = try await self.syncthing.call("scan", payload: ["folder_id": id])
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            await self.refreshSnapshot()
-            if self.view == .syncAttention { await self.loadSyncAttention() }
-            if self.view == .syncInfo, self.syncInfo?.errors == true, self.syncInfo?.folderId == id {
-                let raw = try await self.syncthing.call("errors", payload: ["folder_id": id], timeout: 25)
-                self.errorItems = IssueItem.rows(from: raw)
-                self.syncInfoFailure = nil
-            }
+        perform("Rescan \(label)", repair: true) {
+            let cleared = try await self.rescanAfterRepair(id)
+            self.showBanner(.info, "Rescan finished", cleared ? "" : "Check the remaining sync status.")
         }
     }
 
@@ -679,7 +702,7 @@ final class AppState: ObservableObject {
         picker.canChooseFiles = false
         picker.canChooseDirectories = true
         guard picker.runMyDrivePicker() == .OK, let destination = picker.url else { return }
-        perform("Update sync location") {
+        perform("Update sync location", repair: true) {
             _ = try await self.syncthing.call("relocate", payload: [
                 "folder_id": folder.id, "expected_path": folder.path, "local_path": destination.path
             ])
@@ -687,7 +710,6 @@ final class AppState: ObservableObject {
                 self.closeSyncInfo()
             }
             await self.refreshSnapshot()
-            if self.view == .syncAttention { await self.loadSyncAttention() }
         }
     }
 
@@ -814,24 +836,34 @@ final class AppState: ObservableObject {
     }
 
     func refreshSyncAttention(refreshSnapshot: Bool = true) {
-        guard busy == nil else { return }
-        perform("Check sync errors") {
+        guard !syncAttentionLoading else { return }
+        syncAttentionLoading = true
+        syncAttentionFailure = nil
+        Task {
+            defer { self.syncAttentionLoading = false }
             if refreshSnapshot { await self.refreshSnapshot() }
             await self.loadSyncAttention()
         }
     }
 
     private func loadSyncAttention() async {
-        syncAttentionLoading = true
-        syncAttentionFailure = snapshotError
-        defer { syncAttentionLoading = false }
+        let ids = foldersNeedingAttention.map(\.id)
+        guard snapshotError == nil, !ids.isEmpty else {
+            syncAttentionReport = [:]
+            return
+        }
         do {
-            let ids = foldersNeedingAttention.map(\.id)
             let raw = try await syncthing.call("attention", payload: ["folder_ids": ids], timeout: 35)
             syncAttentionReport = raw as? JSON ?? [:]
+            syncAttentionFailure = ids.compactMap { syncAttentionReport.dict($0).optStr("failure") }.first
         } catch {
             syncAttentionFailure = Self.errorText(error)
         }
+    }
+
+    func syncAttentionItem(for folder: SyncthingFolder) -> AttentionItem {
+        let preview = IssueItem.rows(from: syncAttentionReport.dict(folder.id))
+        return AttentionCenter.folderItem(folder, issues: folderErrors[folder.id] ?? preview)
     }
 
     func openPending(_ folder: SyncthingFolder) {
@@ -859,12 +891,16 @@ final class AppState: ObservableObject {
         guard busy == nil, let info = syncInfo else { return }
         syncInfoLoading = true
         syncInfoFailure = nil
-        perform("Load " + info.title.lowercased()) {
+        perform("Load " + info.title.lowercased(), repair: info.errors) {
             defer { self.syncInfoLoading = false }
             do {
                 let raw = try await self.syncthing.call(info.action,
                     payload: ["folder_id": info.folderId], timeout: 25)
-                if info.errors { self.errorItems = IssueItem.rows(from: raw) }
+                if info.errors {
+                    self.errorItems = IssueItem.rows(from: raw)
+                    self.folderErrors[info.folderId] = self.errorItems
+                    self.recomputeAttention()
+                }
                 else if info.action == "device_progress" {
                     self.syncDeviceProgress = (raw as? JSON ?? [:]).array("devices").compactMap { $0 as? JSON }
                 }
@@ -874,7 +910,7 @@ final class AppState: ObservableObject {
                 }
             } catch {
                 self.syncInfoFailure = Self.errorText(error)
-                throw error
+                if !info.errors { throw error }
             }
         }
     }
@@ -1247,10 +1283,9 @@ final class AppState: ObservableObject {
             targetDeviceId: deviceId)
         let targetName = snapshot?.devices.first(where: { $0.deviceID == deviceId })?.displayName
             ?? "every device sharing the folder"
-        perform("Request fix from peer · \(folder.displayName)", connection: folder.displayName) {
+        perform("Request fix from peer · \(folder.displayName)", connection: folder.displayName, repair: true) {
             try FixRequestStore.send(request: request, folderPath: folder.path)
-            self.showBanner(.info, "Fix request sent",
-                            "\(fix.title) was requested from \(targetName). It runs when their myDrive accepts it.")
+            self.showBanner(.info, "Fix request sent", "\(fix.title) · \(targetName)")
             await self.scanFixRequests()
         }
     }
@@ -1263,15 +1298,14 @@ final class AppState: ObservableObject {
             return
         }
         perform("Accept fix request · \(incoming.folderLabel)",
-                connection: incoming.pending.request.requesterName) {
+                connection: incoming.pending.request.requesterName, repair: true) {
             try FixRequestStore.respond(requestId: requestId, folderPath: incoming.folderPath,
                                         status: "accepted", message: "",
                                         deviceName: self.localDeviceName())
             do {
                 switch kind {
                 case .rescan:
-                    _ = try await self.syncthing.call("scan",
-                                                      payload: ["folder_id": incoming.pending.request.folderId])
+                    try await self.rescanAfterRepair(incoming.pending.request.folderId)
                 case .unpause:
                     _ = try await self.syncthing.call("pause",
                                                       payload: ["folder_id": incoming.pending.request.folderId,
@@ -1281,7 +1315,7 @@ final class AppState: ObservableObject {
                                             status: "completed", message: "",
                                             deviceName: self.localDeviceName())
                 self.showBanner(.info, "Fix completed",
-                                "\(kind.title) ran on this Mac for \(incoming.folderLabel).")
+                                "\(kind.title) · \(incoming.folderLabel)")
             } catch {
                 try? FixRequestStore.respond(requestId: requestId, folderPath: incoming.folderPath,
                                              status: "failed", message: Self.errorText(error),
@@ -1312,47 +1346,128 @@ final class AppState: ObservableObject {
         Task { await scanFixRequests() }
     }
 
-    /// One-click resolution for the "deleted on a peer but not empty here"
-    /// error class: removes the listed directories after an explicit
-    /// confirmation, then rescans so Syncthing can finish the deletion.
     func deleteLeftovers(folderId: String) {
-        guard let folder = snapshot?.folders.first(where: { $0.id == folderId }) else { return }
-        let targets = Array(Set((folderErrors[folderId] ?? []).map(\.path))).sorted()
-        guard !targets.isEmpty else {
-            rescanFolder(folderId)
-            return
-        }
-        let alert = NSAlert()
-        alert.messageText = "Delete these leftover folders on this Mac?"
-        alert.informativeText = "Another device deleted them, but this Mac still holds files inside. Syncthing cannot finish the deletion until these copies are gone:\n\n"
-            + targets.prefix(8).joined(separator: "\n")
-            + (targets.count > 8 ? "\n… and \(targets.count - 8) more" : "")
-        alert.addButton(withTitle: "Delete \(targets.count) folders")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        perform("Delete leftover folders · \(folder.displayName)", connection: folder.displayName) {
-            let root = URL(fileURLWithPath: folder.path, isDirectory: true)
-            let rootPath = root.standardizedFileURL.path
-            for relative in targets {
-                guard !relative.contains(".."), !relative.hasPrefix("/"),
-                      !relative.contains("\0") else {
-                    throw CoreError(message: "Refusing to follow an unsafe path from the error list.")
+        guard busy == nil, let folder = snapshot?.folders.first(where: { $0.id == folderId }),
+              !folder.path.isEmpty else { return }
+        let review = LeftoverReview(folderID: folderId, root: folder.path)
+        leftoverReview = review
+        perform("Checking leftovers…", connection: folder.displayName, repair: true) {
+            defer {
+                if self.leftoverReview?.id == review.id, self.leftoverReview?.paths == nil {
+                    self.cancelLeftoverReview()
                 }
-                let full = root.appendingPathComponent(relative)
-                guard full.standardizedFileURL.path.hasPrefix(rootPath + "/") else {
-                    throw CoreError(message: "Refusing to delete outside the folder root.")
-                }
-                try? FileManager.default.removeItem(at: full)
             }
-            _ = try await self.syncthing.call("scan", payload: ["folder_id": folderId])
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            await self.refreshSnapshot()
+            let raw = try await self.syncthing.call("errors", payload: [
+                "folder_id": review.folderID, "expected_path": review.root
+            ])
+            try Task.checkCancellation()
+            guard self.leftoverReview?.id == review.id else { return }
+            let issues = IssueItem.rows(from: raw)
+            let targets = LeftoverFolders.paths(in: issues)
+            self.updateRepairIssues(issues, for: folderId)
+            guard !targets.isEmpty else {
+                await self.refreshRepairStatus(folderId)
+                self.showBanner(.info, "No leftovers to move", "")
+                return
+            }
+            self.leftoverReview?.paths = targets
         }
+    }
+
+    func cancelLeftoverReview() {
+        if leftoverReview != nil { leftoverReview = nil }
+    }
+
+    func confirmLeftoverReview() {
+        guard busy == nil, let review = leftoverReview, let confirmed = review.paths else { return }
+        cancelLeftoverReview()
+        perform("Moving leftovers to Trash", repair: true) {
+            var moved = 0
+            var failure: Error?
+            var targets: [String] = []
+            do {
+                let raw = try await self.syncthing.call("errors", payload: [
+                    "folder_id": review.folderID, "expected_path": review.root
+                ])
+                let current = Set(LeftoverFolders.paths(in: IssueItem.rows(from: raw)))
+                targets = confirmed.filter(current.contains)
+                for (index, path) in targets.enumerated() {
+                    try Task.checkCancellation()
+                    self.repairProgress("Moving to Trash · \(index)/\(targets.count)",
+                                        progress: Double(index) / Double(targets.count))
+                    do {
+                        if try await Task.detached(priority: .utility, operation: {
+                            try LeftoverFolders.trash(path, under: review.root)
+                        }).value { moved += 1 }
+                    } catch {
+                        if failure == nil { failure = error }
+                    }
+                }
+                try Task.checkCancellation()
+            } catch {
+                await self.refreshRepairStatus(review.folderID)
+                throw error
+            }
+            let cleared = try await self.rescanAfterRepair(review.folderID, verifying: Set(targets))
+            if let failure {
+                let detail = Self.errorText(failure)
+                throw CoreError(message: moved == 0 ? detail : "Moved \(moved) to Trash. \(detail)")
+            }
+            let title = moved == 1 ? "Moved 1 folder to Trash" : "Moved \(moved) folders to Trash"
+            self.showBanner(.info, moved == 0 ? "No leftovers to move" : title,
+                            cleared ? "" : "Syncthing is still checking these folders.")
+        }
+    }
+
+    @discardableResult
+    private func rescanAfterRepair(_ id: String, verifying targets: Set<String>? = nil) async throws -> Bool {
+        var issues: [IssueItem]?
+        var remaining = true
+        do {
+            try Task.checkCancellation()
+            repairProgress("Rescanning folder…")
+            _ = try await syncthing.call("scan", payload: ["folder_id": id])
+            repairProgress("Checking sync…")
+            for attempt in 0..<4 {
+                let raw = try await syncthing.call("errors", payload: ["folder_id": id], timeout: 12)
+                let current = IssueItem.rows(from: raw)
+                issues = current
+                remaining = targets.map { !$0.isDisjoint(with: LeftoverFolders.paths(in: current)) }
+                    ?? !current.isEmpty
+                if !remaining || attempt == 3 { break }
+                try await Task.sleep(for: .seconds(1))
+            }
+        } catch {
+            await refreshRepairStatus(id, issues: issues)
+            throw error
+        }
+        await refreshRepairStatus(id, issues: issues)
+        return !remaining && snapshotError == nil
+    }
+
+    private func refreshRepairStatus(_ id: String, issues: [IssueItem]? = nil) async {
+        repairProgress("Refreshing sync status…")
+        await refreshSnapshot()
+        if let issues, snapshotError == nil {
+            let stillHasErrors = snapshot?.folders.first(where: { $0.id == id })?.hasError == true
+            updateRepairIssues(stillHasErrors ? (folderErrors[id] ?? issues) : [], for: id)
+        }
+    }
+
+    private func updateRepairIssues(_ issues: [IssueItem], for id: String) {
+        folderErrors[id] = issues
+        if syncInfo?.folderId == id, syncInfo?.errors == true {
+            errorItems = issues
+            syncInfoFailure = nil
+        }
+        recomputeAttention()
     }
 
     // MARK: - Fixes router
 
     func applyFix(_ kind: FixKind) {
+        guard busy == nil else { return }
+        cancelLeftoverReview()
         switch kind {
         case .retrySnapshot:
             perform("Refresh sync status") {

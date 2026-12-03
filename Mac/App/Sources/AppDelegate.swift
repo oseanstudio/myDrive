@@ -292,6 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         appState.popoverVisible = false
+        appState.cancelLeftoverReview()
         outsidePress = nil
     }
 
@@ -410,6 +411,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                   window !== self.popover.contentViewController?.view.window,
                   window !== self.statusItem?.button?.window else { return }
             self.popover.performClose(nil)
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                               object: nil, queue: .main) { [weak self] notification in
+            guard let self, let window = notification.object as? NSWindow, window === self.fullWindow else { return }
+            self.appState.cancelLeftoverReview()
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
                                                object: NSApp, queue: .main) { [weak self] _ in

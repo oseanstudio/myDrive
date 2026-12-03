@@ -45,6 +45,22 @@ struct Entry {
     retried: bool,
     relay: bool,
     files: Vec<FileStamp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    paths: Vec<PathBuf>,
+}
+
+impl Entry {
+    fn source_paths(&self) -> Vec<String> {
+        use crate::syncthing::friendly_path;
+        if self.paths.is_empty() {
+            self.files
+                .iter()
+                .map(|file| friendly_path(&file.path))
+                .collect()
+        } else {
+            self.paths.iter().map(|path| friendly_path(path)).collect()
+        }
+    }
 }
 
 struct Journal {
@@ -195,6 +211,7 @@ pub(crate) fn record(
             retried: false,
             relay,
             files,
+            paths: paths.to_vec(),
         },
     );
     journal.entries.truncate(100);
@@ -299,7 +316,7 @@ pub(super) fn list(snapshot: &Snapshot) -> Result<Value> {
         rows.push(json!({
             "id": entry.id, "peer": entry.peer, "kind": entry.kind, "name": entry.name, "recipient": name, "at": entry.at,
             "status": if entry.retried { "Retried" } else { &entry.status },
-            "detail": entry.error, "can_retry": retryable(entry, snapshot)
+            "detail": entry.error, "can_retry": retryable(entry, snapshot), "paths": entry.source_paths()
         }));
     }
     if changed {
@@ -344,6 +361,46 @@ pub(super) fn retry(session: &Session, args: &Arguments, snapshot: Snapshot) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_keeps_paths_for_legacy_files_and_new_folder_and_relay_sends() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = data.path().join("A sent folder");
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join("fixture.txt");
+        fs::write(&file, "fixture").unwrap();
+        let file = file.canonicalize().unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let owner = "same:sender";
+        let peer = "same:receiver";
+        record(data.path(), owner, peer, "legacy", &[file.clone()], false).unwrap();
+        record(data.path(), owner, peer, "folder", &[folder.clone()], false).unwrap();
+        record(
+            data.path(),
+            owner,
+            peer,
+            "relay",
+            &[file.clone(), folder.clone()],
+            true,
+        )
+        .unwrap();
+
+        let journal = Journal::open(data.path()).unwrap();
+        let (file, folder) = (
+            crate::syncthing::friendly_path(&file),
+            crate::syncthing::friendly_path(&folder),
+        );
+        assert_eq!(
+            journal.entries[0].source_paths(),
+            [file.clone(), folder.clone()]
+        );
+        assert!(journal.entries[0].files.is_empty());
+        assert_eq!(journal.entries[1].source_paths(), [folder]);
+        let mut legacy = serde_json::to_value(&journal.entries[2]).unwrap();
+        legacy.as_object_mut().unwrap().remove("paths");
+        let entry: Entry = serde_json::from_value(legacy).unwrap();
+        assert_eq!(entry.source_paths(), [file]);
+    }
 
     #[test]
     fn retry_requires_a_cancelled_transfer_to_the_same_device_and_unchanged_files() {

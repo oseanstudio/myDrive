@@ -44,6 +44,7 @@ struct BlipQueuedSend: Codable, Identifiable {
     @Published var peers: [BlipPeer] = []
     @Published private(set) var people: [BlipPeer] = []
     @Published var transfers: [BlipTransfer] = []
+    private var transfersOwner = ""
     @Published var problem: String?
     var connectParsec: ((BlipPeer, Bool) -> Void)?
     var pairParsec: (() -> Void)?
@@ -54,6 +55,13 @@ struct BlipQueuedSend: Codable, Identifiable {
     var downloadDirectory: URL {
         customDownloadDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? BlipMacPaths.defaultReceivedDirectory
+    }
+    var receivedDirectoryRoots: [URL] {
+        let previous = (PrefStore.shared.preferences.previousBlipDownloadDirectories ?? [])
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let roots = [downloadDirectory] + previous + [BlipMacPaths.defaultReceivedDirectory]
+        var seen = Set<URL>()
+        return roots.filter { seen.insert($0).inserted }
     }
     @Published private(set) var sending = false
     @Published private(set) var sendingPeer: String?
@@ -116,6 +124,7 @@ struct BlipQueuedSend: Codable, Identifiable {
     }
     var connected: Bool { !selfPeer.isEmpty }
     var recipientOwner: String { selfPeer }
+    var recentActivityTransfers: [BlipTransfer] { connected && selfPeer == transfersOwner ? transfers : [] }
     var outboxDirectory: URL { root.appendingPathComponent("outbox", isDirectory: true) }
 
     func reportSend(_ message: String) { sendMessage = message }
@@ -555,6 +564,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                 catch { receiveProblem = "A relay action needs attention. Stored files are kept." }
             }
             let previous = noticeSession == identity ? Dictionary(grouping: transfers, by: \.id) : [:]
+            transfersOwner = identity
             transfers = rawTransfers.filter {
                 !sameAccount($0.peer, account) || ($0.item_names?.count != 1 || $0.item_names?.first?.hasPrefix("mydrive-relay-v1.") != true)
             }.map { transfer in

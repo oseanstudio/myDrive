@@ -83,6 +83,23 @@ impl Packet {
     }
 }
 
+pub(crate) fn is_transfer_packet(owner: &str, transfer: &Value) -> bool {
+    let Some((account, device)) = peer_parts(owner) else {
+        return false;
+    };
+    let Some((remote_account, remote_device)) = transfer["peer"].as_str().and_then(peer_parts)
+    else {
+        return false;
+    };
+    let Some([name]) = transfer["item_names"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    transfer["direction"] == "Incoming"
+        && eq(account, remote_account)
+        && !eq(device, remote_device)
+        && name.as_str().and_then(Packet::read).is_some()
+}
+
 #[derive(Deserialize)]
 struct Device {
     peer: String,
@@ -785,6 +802,19 @@ mod tests {
 
     fn peer(device: &str) -> String {
         format!("{ACCOUNT}:{device}")
+    }
+
+    #[test]
+    fn only_same_account_relay_packets_use_the_transport_folder() {
+        let marker = format!("{PREFIX}data.{A}.{B}.{C}");
+        let mut transfer =
+            json!({"direction": "Incoming", "peer": peer(B), "item_names": [marker]});
+        assert!(is_transfer_packet(&peer(A), &transfer));
+        transfer["peer"] = json!(format!("22222222-2222-4222-8222-222222222222:{B}"));
+        assert!(!is_transfer_packet(&peer(A), &transfer));
+        transfer["peer"] = json!(peer(B));
+        transfer["item_names"] = json!(["mydrive-relay-v1.project"]);
+        assert!(!is_transfer_packet(&peer(A), &transfer));
     }
 
     fn tick(root: &Path, who: &str, up: &[&str], transfers: Vec<Value>) -> Value {

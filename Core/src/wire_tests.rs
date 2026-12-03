@@ -363,6 +363,54 @@ fn syncthing_attention_previews_the_real_error_with_a_suggested_fix() {
 }
 
 #[test]
+fn syncthing_repair_errors_require_the_reviewed_folder_location() {
+    let fixture = tempfile::tempdir().unwrap();
+    std::fs::create_dir(fixture.path().join(".stfolder")).unwrap();
+    let config = |paused| Exchange {
+        method: "GET",
+        target: "/rest/config/folders/studio?",
+        status: 200,
+        body: serde_json::json!({"id":"studio","path":fixture.path(),"paused":paused}).to_string(),
+        expect_body: None,
+        expected_header: Some("x-api-key: test-key"),
+    };
+    let (host, worker) = server(vec![
+        config(false),
+        config(true),
+        config(false),
+        Exchange {
+            method: "GET",
+            target: "/rest/folder/errors?folder=studio",
+            status: 200,
+            body: r#"{"errors":[]}"#.into(),
+            expect_body: None,
+            expected_header: Some("x-api-key: test-key"),
+        },
+    ]);
+    let api = crate::syncthing::Api::new(&crate::syncthing::Connection {
+        endpoint: host,
+        api_key: "test-key".into(),
+        certificate_pem: String::new(),
+    })
+    .unwrap();
+    let mut repair = serde_json::json!({"folder_id":"studio","expected_path":"/old/studio"});
+    assert!(api
+        .execute("errors", &repair, fixture.path())
+        .unwrap_err()
+        .contains("location changed"));
+    repair["expected_path"] = serde_json::json!(fixture.path());
+    assert!(api
+        .execute("errors", &repair, fixture.path())
+        .unwrap_err()
+        .contains("Resume"));
+    assert_eq!(
+        api.execute("errors", &repair, fixture.path()).unwrap()["errors"],
+        serde_json::json!([])
+    );
+    worker.join().unwrap();
+}
+
+#[test]
 fn syncthing_scan_reports_missing_folder_from_a_500_response() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::create_dir(temp.path().join(".stfolder")).unwrap();

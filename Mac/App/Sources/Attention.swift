@@ -39,6 +39,7 @@ struct AttentionItem: Identifiable {
     let title: String
     let detail: String
     let fixes: [AttentionFix]
+    var folderID: String? = nil
 }
 
 /// One incoming fix request bundled with the local folder it belongs to.
@@ -82,50 +83,101 @@ enum ErrorClass: Equatable {
         }
     }
 
-    /// Plain-language summary. `count` is the number of failed items,
-    /// `first` the first failing path.
-    func summary(count: Int, first: String) -> String {
+    var summary: String {
         switch self {
-        case .leftoverFolders:
-            return count == 1
-                ? "A peer deleted \(first), but this Mac still holds files inside it."
-                : "A peer deleted \(count) folders, but this Mac still holds files inside them (for example \(first))."
-        case .diskFull:
-            return "This Mac ran out of disk space while syncing \(count) items."
-        case .permissions:
-            return "macOS or file permissions blocked \(count) items. Grant myDrive's Full Disk Access if it repeats."
-        case .tooManyOpenFiles:
-            return "This Mac hit its open-file limit while syncing \(count) items."
-        case .pathMissing:
-            return "Choose its new location if the folder moved, or reconnect its drive."
-        case .peerConnection:
-            return "The other device did not respond for \(count) items. Check that it is online."
-        case .other:
-            return first.isEmpty ? "Syncthing reported \(count) problem(s)." : "Syncthing reported: \(first)"
+        case .leftoverFolders: return "Leftover folders from a remote deletion."
+        case .diskFull: return "Disk full. Free some space."
+        case .permissions: return "Access denied. Check folder permissions."
+        case .tooManyOpenFiles: return "Too many open files."
+        case .pathMissing: return "Folder missing. Check its location or drive."
+        case .peerConnection: return "The other device did not respond."
+        case .other: return "Syncthing reported a folder error."
+        }
+    }
+}
+
+enum LeftoverFolders {
+    static func paths(in issues: [IssueItem]) -> [String] {
+        let candidates = Set(issues.filter {
+            ErrorClass(errorText: $0.message) == .leftoverFolders && components($0.path) != nil
+        }.map(\.path))
+        return candidates.sorted().filter { path in
+            !path.indices.contains { index in
+                path[index] == "/" && candidates.contains(String(path[..<index]))
+            }
         }
     }
 
-    /// The fix that most likely clears the class on this Mac.
-    var primaryFixLabel: String {
-        switch self {
-        case .leftoverFolders: return "Delete leftovers here"
-        case .diskFull: return "Rescan after freeing space"
-        case .permissions, .tooManyOpenFiles: return "Rescan"
-        case .pathMissing: return "Rescan after reconnecting"
-        case .peerConnection: return "Ask the other device"
-        case .other: return "Rescan"
-        }
+    private static func components(_ path: String) -> [String]? {
+        let parts = path.components(separatedBy: "/")
+        let invalid = ["", ".", "..", ".stfolder", ".stversions"]
+        guard path.rangeOfCharacter(from: .controlCharacters) == nil, !path.contains("\\"),
+              parts.allSatisfy({ !invalid.contains($0.lowercased()) }) else { return nil }
+        return parts
     }
 
-    /// True when the likely root cause sits on the peer, so a safe fix
-    /// request is the better button than a local rescan.
-    var needsPeerHelp: Bool {
-        self == .peerConnection
+    static func trash(_ path: String, under folder: String) throws -> Bool {
+        let absolute = (folder as NSString).expandingTildeInPath
+        guard absolute.hasPrefix("/"), let parts = components(path) else {
+            throw CoreError(message: "Invalid leftover folder path.")
+        }
+        let root = URL(fileURLWithPath: absolute).standardizedFileURL
+        let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true else {
+            throw CoreError(message: "The sync folder is unavailable.")
+        }
+        var location = root.resolvingSymlinksInPath()
+        do {
+            for part in parts {
+                location.appendPathComponent(part, isDirectory: false)
+                let values = try location.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard values.isDirectory == true, values.isSymbolicLink != true else {
+                    throw CoreError(message: "A leftover path is no longer a regular folder.")
+                }
+            }
+            try FileManager.default.trashItem(at: location, resultingItemURL: nil)
+            return true
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+            [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return false
+        }
     }
 }
 
 enum AttentionCenter {
     static var myDeviceId = ""
+
+    static func folderItem(_ folder: SyncthingFolder, issues: [IssueItem], includeDetails: Bool = true) -> AttentionItem {
+        let issue: ErrorClass
+        if folder.canRelocate {
+            issue = .pathMissing
+        } else if issues.contains(where: { ErrorClass(errorText: $0.message) == .leftoverFolders }) {
+            issue = .leftoverFolders
+        } else {
+            issue = ErrorClass(errorText: issues.first?.message ?? folder.error ?? "")
+        }
+        let rescan = AttentionFix(label: "Rescan", kind: .rescan(folder.id))
+        let locate = AttentionFix(label: "Locate folder…", kind: .relocate(folder.id))
+        let ask = AttentionFix(label: "Ask device…", kind: .requestFix(folder.id))
+        var fixes: [AttentionFix] = []
+        if folder.paused {
+            fixes.append(AttentionFix(label: "Resume", kind: .resume(folder.id)))
+        } else {
+            if issue == .leftoverFolders {
+                fixes.append(AttentionFix(label: "Trash leftovers…", kind: .deleteLeftovers(folder.id)))
+            } else if issue == .pathMissing, !folder.path.isEmpty {
+                fixes.append(locate)
+            } else if issue == .peerConnection {
+                fixes.append(ask)
+            }
+            fixes.append(rescan)
+        }
+        if includeDetails { fixes.append(AttentionFix(label: "Details", kind: .showErrors(folder.id))) }
+        if !fixes.contains(where: { $0.kind == ask.kind }) { fixes.append(ask) }
+        if !folder.path.isEmpty, !fixes.contains(where: { $0.kind == locate.kind }) { fixes.append(locate) }
+        return AttentionItem(id: "folder-error-\(folder.id)", severity: .error, title: folder.displayName,
+                             detail: issue.summary, fixes: fixes, folderID: folder.id)
+    }
 
     static func derive(snapshot: Snapshot?, snapshotError: String?,
                        mounts: [SmbMount],
@@ -157,39 +209,8 @@ enum AttentionCenter {
             ))
         } else if let snapshot {
             let errorFolders = snapshot.folders.filter(\.hasError)
-            for folder in errorFolders.sorted(by: { $0.displayName < $1.displayName }) {
-                let rows = folderErrors[folder.id] ?? []
-                let first = rows.first
-                let errorClass: ErrorClass = folder.canRelocate ? .pathMissing :
-                    ErrorClass(errorText: first?.message ?? folder.error ?? "")
-                let detail = errorClass.summary(count: max(rows.count, Int(folder.status.pullErrors), 1),
-                                                first: first?.path ?? "")
-                var fixes: [AttentionFix] = []
-                if !folder.path.isEmpty {
-                    fixes.append(AttentionFix(label: "Choose new location…", kind: .relocate(folder.id)))
-                }
-                if errorClass == .leftoverFolders {
-                    fixes.append(AttentionFix(label: "Delete leftovers here",
-                                              kind: .deleteLeftovers(folder.id)))
-                    fixes.append(AttentionFix(label: "Rescan", kind: .rescan(folder.id)))
-                } else if errorClass.needsPeerHelp {
-                    fixes.append(AttentionFix(label: "Ask the other device",
-                                              kind: .requestFix(folder.id)))
-                    fixes.append(AttentionFix(label: "Rescan here", kind: .rescan(folder.id)))
-                } else {
-                    fixes.append(AttentionFix(label: errorClass.primaryFixLabel,
-                                              kind: .rescan(folder.id)))
-                }
-                fixes.append(AttentionFix(label: "Show all errors", kind: .showErrors(folder.id)))
-                fixes.append(AttentionFix(label: "Request a different fix…", kind: .requestFix(folder.id)))
-                items.append(AttentionItem(
-                    id: "folder-error-\(folder.id)",
-                    severity: .error,
-                    title: "\(folder.displayName) can't finish syncing",
-                    detail: detail,
-                    fixes: fixes
-                ))
-            }
+            items += errorFolders.sorted(by: { $0.displayName < $1.displayName })
+                .map { folderItem($0, issues: folderErrors[$0.id] ?? []) }
 
             let pending = snapshot.folders.filter { !$0.paused && !$0.hasError && $0.status.needFiles > 0 }
             for folder in pending.sorted(by: { $0.status.needFiles > $1.status.needFiles }).prefix(3) {

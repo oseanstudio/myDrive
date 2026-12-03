@@ -396,6 +396,36 @@ enum Diagnostics {
             throw BlipReceiverError.message("The single-line text preview leaves unused space.")
         }
         captures.append("blip-received-multiple.png")
+
+        let missing = BlipTransfer(transfer_id: UUID().uuidString, peer: peer, direction: "Incoming",
+                                   status: "Completed", completed: true, has_error: false, link_files: [], link_only: false,
+                                   updated_at: 30, item_names: ["Folder without saved item metadata"])
+        receiver.transfers = [missing]
+        for scheme in [ColorScheme.light, .dark] {
+            let name = "blip-received-unavailable-\(scheme == .light ? "light" : "dark").png"
+            let height = renderReceiveNotice(BlipReceiveNoticeView(receiver: receiver, id: missing.id, openTransfers: {})
+                .environment(\.colorScheme, scheme), to: directory.appendingPathComponent(name), scheme: scheme)
+            guard (250...269).contains(height) else {
+                throw BlipReceiverError.message("An unavailable file changed the receive card’s compact size.")
+            }
+            captures.append(name)
+        }
+        let download = root.appendingPathComponent(missing.id, isDirectory: true)
+        try FileManager.default.createDirectory(at: download, withIntermediateDirectories: false)
+        let sent = BlipRecentTransfer(send: ["id": "sent", "kind": "File", "name": text.lastPathComponent,
+                                             "peer": peer, "status": "Delivered", "at": 20, "paths": [text.path]])
+        transfer.updated_at = 10
+        transfer.dismissed = true
+        let pending = BlipTransfer(transfer_id: UUID().uuidString, peer: peer, direction: "Incoming",
+                                   status: "Pending", completed: false, has_error: false, link_files: [], link_only: false)
+        let recent = BlipRecentTransfer.recent(sends: [sent].compactMap { $0 },
+                                              transfers: [transfer, pending, missing], roots: [root])
+        guard recent.map(\.direction) == [.received, .sent, .received],
+              recent[0].transferFolder?.path == download.path,
+              recent[1].paths.map(\.path) == [text.path],
+              recent[2].paths.map(\.path) == [text.path, picture.path] else {
+            throw BlipReceiverError.message("Recent transfers lost a saved path or sorted sends and receives incorrectly.")
+        }
         return ["result":"pass","image_and_text_preview":true,"fixtures_only":true,"private_pasteboard_copy":true]
     }
 
@@ -576,9 +606,22 @@ enum Diagnostics {
         manyState.snapshotError = nil
         manyState.mounts = [fixtureMount(name: "Dropbox", available: true),
                             fixtureMount(name: "rents", available: false)]
+        let remoteDeletion = "directory has been deleted on a remote device but is not empty"
+        let longPath = "A long leftover folder name for compact popup overflow"
+        let mixedErrors = [
+            IssueItem(from: ["path": "Other item", "error": "Permission denied"]),
+            IssueItem(from: ["path": longPath, "error": remoteDeletion]),
+            IssueItem(from: ["path": longPath + "/Nested", "error": remoteDeletion]),
+            IssueItem(from: ["path": "../Outside", "error": remoteDeletion]),
+            IssueItem(from: ["path": ".stfolder", "error": remoteDeletion]),
+        ]
+        manyState.folderErrors["demo-1"] = mixedErrors
+        let repairTargets = LeftoverFolders.paths(in: mixedErrors)
+        let repairVisible = manyState.foldersNeedingAttention.first
+            .flatMap { manyState.syncAttentionItem(for: $0).fixes.first }?.kind == .deleteLeftovers("demo-1")
         manyState.attention = AttentionCenter.derive(snapshot: manyState.snapshot,
                                                      snapshotError: nil, mounts: manyState.mounts,
-                                                     folderErrors: [:], incoming: [])
+                                                     folderErrors: manyState.folderErrors, incoming: [])
         let many = PopupRootView().environmentObject(manyState)
         let dark = PopupRootView().environmentObject(manyState)
             .environment(\.colorScheme, .dark)
@@ -588,6 +631,14 @@ enum Diagnostics {
         render(PopupRootView().environmentObject(manyState), height: PopupMetrics.maxHeight,
                to: directory.appendingPathComponent("quick-sync-attention.png"))
         captures.append("quick-sync-attention.png")
+        manyState.busy = BusyState(label: "Moving to Trash · 1/2", task: Task {}, progress: 0.5)
+        render(PopupRootView().environmentObject(manyState).environment(\.colorScheme, .dark),
+               height: PopupMetrics.maxHeight, to: directory.appendingPathComponent("quick-sync-repair-dark.png"), scheme: .dark)
+        captures.append("quick-sync-repair-dark.png")
+        manyState.busy = nil
+        render(LeftoverConfirmation(paths: repairTargets).environmentObject(manyState).padding(8),
+               height: 92, to: directory.appendingPathComponent("quick-sync-repair-confirmation.png"))
+        captures.append("quick-sync-repair-confirmation.png")
         manyState.view = .sync
         // Measure the normal folder-list case separately from expanded attention cards.
         manyState.attention=[];manyState.mounts=[]
@@ -618,9 +669,10 @@ enum Diagnostics {
             "popup_many": ["width": 344, "height": Int(manyHeight)],
             "estimated_rows_at_cap": rowsVisible,
             "height_cap": Int(PopupMetrics.maxHeight),
+            "repair_targets_and_action": repairTargets == [longPath] && repairVisible,
             "result": oneHeight <= PopupMetrics.maxHeight
                 && manyHeight <= PopupMetrics.maxHeight
-                && rowsVisible >= 5 ? "pass" : "fail",
+                && rowsVisible >= 5 && repairTargets == [longPath] && repairVisible ? "pass" : "fail",
         ]
     }
 

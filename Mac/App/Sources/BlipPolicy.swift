@@ -86,15 +86,44 @@ struct BlipTransfer: Identifiable, Codable {
     }
 }
 enum BlipReceivedPath {
-    static func url(_ item:BlipReceivedItem,in transfer:BlipTransfer)->URL? {
-        guard transfer.direction=="Incoming",transfer.confirmed,transfer.received_items?.contains(where:{$0.path==item.path})==true,item.path.rangeOfCharacter(from:.controlCharacters)==nil else{return nil}
-        let file:URL
-        if item.path.hasPrefix("/"){file=URL(fileURLWithPath:item.path)}else{guard let value=URL(string:item.path),value.isFileURL,value.host==nil||value.host=="" else{return nil};file=value}
-        let result=file.standardizedFileURL;var directory:ObjCBool=false
-        guard FileManager.default.fileExists(atPath:result.path,isDirectory:&directory),directory.boolValue==item.is_directory else{return nil}
-        var ancestor=result
-        while ancestor.path != "/" {guard let values=try? ancestor.resourceValues(forKeys:[.isSymbolicLinkKey]),values.isSymbolicLink != true else{return nil};ancestor.deleteLastPathComponent()}
-        return result
+    static func location(_ item: BlipReceivedItem, in transfer: BlipTransfer) -> URL? {
+        guard transfer.direction == "Incoming", transfer.confirmed,
+              transfer.received_items?.contains(where: { $0.path == item.path }) == true,
+              item.path.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        let file: URL
+        if item.path.hasPrefix("/") {
+            file = URL(fileURLWithPath: item.path)
+        } else {
+            guard let url = URL(string: item.path), url.isFileURL, (url.host ?? "").isEmpty,
+                  url.path.hasPrefix("/"), url.path.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            file = url
+        }
+        return file.standardizedFileURL
+    }
+
+    static func url(_ item: BlipReceivedItem, in transfer: BlipTransfer) -> URL? {
+        guard let file = location(item, in: transfer), exists(file, directory: item.is_directory) else { return nil }
+        return file
+    }
+
+    static func transferDirectory(_ transfer: BlipTransfer, under roots: [URL]) -> URL? {
+        guard transfer.direction == "Incoming", transfer.confirmed, UUID(uuidString: transfer.id) != nil else { return nil }
+        return roots.lazy.map { $0.appendingPathComponent(transfer.id, isDirectory: true).standardizedFileURL }
+            .first { exists($0, directory: true) }
+    }
+
+    static func exists(_ url: URL, directory: Bool) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard url.isFileURL, (url.host ?? "").isEmpty, url.path.hasPrefix("/"),
+              FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue == directory else { return false }
+        var ancestor = url
+        while ancestor.path != "/" {
+            guard let values = try? ancestor.resourceValues(forKeys: [.isSymbolicLinkKey]),
+                  values.isSymbolicLink != true else { return false }
+            ancestor.deleteLastPathComponent()
+        }
+        return true
     }
 }
 struct BlipPolicy: Codable {

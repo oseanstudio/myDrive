@@ -76,7 +76,7 @@ struct SyncView: View {
                     .fill(statusColor)
                     .frame(width: 8, height: 8)
                     .accessibilityLabel("Status: \(app.statusTitle)")
-                if app.snapshotError == nil && !app.foldersNeedingAttention.isEmpty {
+                if app.snapshotError != nil || !app.foldersNeedingAttention.isEmpty {
                     Button { app.openSyncAttention() } label: {
                         HStack(spacing: 4) {
                             Text(app.statusTitle).lineLimit(1)
@@ -139,20 +139,22 @@ struct AttentionCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
                     .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(2)
+                    .lineLimit(1).truncationMode(.middle).help(item.title)
                 if !item.detail.isEmpty {
                     Text(item.detail)
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                        .help(item.detail)
                 }
-                if !item.fixes.isEmpty {
+                if let review = app.leftoverReview, review.folderID == item.folderID, let paths = review.paths {
+                    LeftoverConfirmation(paths: paths)
+                } else if !item.fixes.isEmpty {
                     HStack(spacing: 4) {
                         ForEach(item.fixes.prefix(2)) { fix in
                             Button(fix.label) { app.applyFix(fix.kind) }
                                 .font(.system(size: 10))
                                 .controlSize(.small)
-                                .disabled(app.busy != nil)
                         }
                         if item.fixes.count > 2 {
                             Menu {
@@ -169,7 +171,7 @@ struct AttentionCard: View {
                             .fixedSize()
                             .accessibilityLabel("More fixes")
                         }
-                    }
+                    }.disabled(app.busy != nil)
                 }
             }
             Spacer(minLength: 0)
@@ -177,7 +179,34 @@ struct AttentionCard: View {
         .padding(6)
         .background(Color(nsColor: .quaternaryLabelColor).opacity(0.35),
                     in: RoundedRectangle(cornerRadius: 6))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct LeftoverConfirmation: View {
+    @EnvironmentObject var app: AppState
+    let paths: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(paths.count == 1 ? "Move this folder to Trash?" : "Move \(paths.count) folders to Trash?")
+                .font(.system(size: 11, weight: .medium))
+            if paths.count == 1, let path = paths.first {
+                Text(path).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(path)
+            }
+            HStack(spacing: 6) {
+                Button("Move to Trash", role: .destructive) { app.confirmLeftoverReview() }
+                Button("Cancel") { app.cancelLeftoverReview() }
+            }.controlSize(.small).disabled(app.busy != nil)
+            if paths.count > 1 {
+                DisclosureGroup("Review folders") {
+                    ForEach(paths, id: \.self) { path in
+                        Text(path).lineLimit(1).truncationMode(.middle).help(path)
+                    }
+                }.font(.system(size: 11))
+            }
+        }
     }
 }
 
@@ -188,7 +217,10 @@ struct FolderRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Button {
-                if !folder.paused { app.openFolderFiles(folder) }
+                if !folder.paused {
+                    if folder.hasError { app.openErrors(folder) }
+                    else { app.openFolderFiles(folder) }
+                }
             } label: {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(folder.displayName)
