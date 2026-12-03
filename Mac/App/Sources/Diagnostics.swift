@@ -21,12 +21,18 @@ enum Diagnostics {
                 try checkFieldEditShortcuts()
                 let failedSync = Snapshot(from: ["folders": [
                     ["id": "moved-folder", "label": "Moved folder", "path": "/tmp/mydrive-old-folder",
+                     "can_relocate": true, "status": ["pullErrors": 1]],
+                    ["id": "studio-folder", "label": "Studio folder", "path": "/tmp/mydrive-studio-folder",
                      "status": ["pullErrors": 1]]
                 ]] as JSON)
                 let syncFixes = AttentionCenter.derive(snapshot: failedSync, snapshotError: nil, mounts: [],
                                                        folderErrors: [:], incoming: [])
-                guard syncFixes.first?.fixes.first?.kind == .relocate("moved-folder") else {
-                    throw BlipReceiverError.message("A folder error did not offer its new-location picker")
+                let movedFixes = syncFixes.first { $0.folderID == "moved-folder" }?.fixes.map(\.kind) ?? []
+                let studioFixes = syncFixes.first { $0.folderID == "studio-folder" }?.fixes.map(\.kind) ?? []
+                guard movedFixes.first == .relocate("moved-folder"),
+                      studioFixes.first == .rescan("studio-folder"),
+                      studioFixes.contains(.relocate("studio-folder")) else {
+                    throw BlipReceiverError.message("Folder repairs did not prioritize the action for the reported error.")
                 }
                 let state=AppState(),receiver=BlipReceiver(root:directory.appendingPathComponent("blip-fixture"))
                 guard state.view == .transfers else {
