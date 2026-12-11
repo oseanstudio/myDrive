@@ -46,8 +46,6 @@ struct BlipQueuedSend: Codable, Identifiable {
     @Published var transfers: [BlipTransfer] = []
     private var transfersOwner = ""
     @Published var problem: String?
-    var connectParsec: ((BlipPeer, Bool) -> Void)?
-    var pairParsec: (() -> Void)?
     @Published private(set) var policy = BlipPolicy()
     @Published var autoOpen = PrefStore.shared.preferences.blipAutoOpenLinks
     @Published private(set) var backgroundEnabled = PrefStore.shared.preferences.blipBackgroundReceiving ?? true
@@ -522,8 +520,10 @@ struct BlipQueuedSend: Codable, Identifiable {
             let managed = !status.bool("desktop_session")
             receiveReady = !managed || status.bool("native_auto_accept_disabled")
             provisioning = false
-            needsSignIn = managed && !status.bool("authenticated")
-            if !signingIn { registrationCodeSent = needsSignIn && status.str("registration") == "CODE_SENT" }
+            let nextNeedsSignIn = managed && !status.bool("authenticated")
+            if needsSignIn != nextNeedsSignIn { needsSignIn = nextNeedsSignIn }
+            let codeSent = nextNeedsSignIn && status.str("registration") == "CODE_SENT"
+            if !signingIn && registrationCodeSent != codeSent { registrationCodeSent = codeSent }
             guard status.bool("authenticated") else {
                 state = "Sign in to Blip"
                 problem = needsSignIn ? nil : "Set up a myDrive Blip profile to sign in here."
@@ -563,9 +563,10 @@ struct BlipQueuedSend: Codable, Identifiable {
                 do { try await updateRelay(value, owner: identity, rawTransfers: rawTransfers) }
                 catch { receiveProblem = "A relay action needs attention. Stored files are kept." }
             }
-            let previous = noticeSession == identity ? Dictionary(grouping: transfers, by: \.id) : [:]
+            let previous = noticeSession == identity && rawTransfers.contains(where: { $0.direction == "Incoming" && $0.has_error })
+                ? Dictionary(grouping: transfers, by: \.id) : [:]
             transfersOwner = identity
-            transfers = rawTransfers.filter {
+            let nextTransfers = rawTransfers.filter {
                 !sameAccount($0.peer, account) || ($0.item_names?.count != 1 || $0.item_names?.first?.hasPrefix("mydrive-relay-v1.") != true)
             }.map { transfer in
                 guard transfer.direction == "Incoming", transfer.has_error,
@@ -575,13 +576,19 @@ struct BlipQueuedSend: Codable, Identifiable {
                 if value.item_names?.isEmpty != false { value.item_names = before.item_names }
                 return value
             } + relayReceived.values.sorted { $0.id < $1.id }
-            receiving.formIntersection(Set(transfers.filter(\.pending).map(\.id)))
-            nextReceiveAttempt = nextReceiveAttempt.filter { key, _ in transfers.contains { $0.id == key && $0.pending } }
+            if transfers != nextTransfers { transfers = nextTransfers }
+            if !receiving.isEmpty || !nextReceiveAttempt.isEmpty {
+                let pending = Set(transfers.lazy.filter(\.pending).map(\.id))
+                let active = receiving.intersection(pending)
+                if active != receiving { receiving = active }
+                nextReceiveAttempt = nextReceiveAttempt.filter { pending.contains($0.key) }
+            }
             let incomingPeers=try JSONDecoder().decode([BlipPeer].self, from: JSONSerialization.data(withJSONObject:value.array("devices")))
-            people = try JSONDecoder().decode([BlipPeer].self, from: JSONSerialization.data(withJSONObject:value.array("people")))
-            selfPeer = identity
+            let nextPeople = try JSONDecoder().decode([BlipPeer].self, from: JSONSerialization.data(withJSONObject:value.array("people")))
+            if people != nextPeople { people = nextPeople }
             connectedPeers = Set(incomingPeers.filter { $0.history != true }.map(\.peer))
-            peers=try contacts?.merge(account:account,selfPeer:identity,peers:incomingPeers,transfers:transfers,approved:policy.account.lowercased()==account.lowercased() ? policy.peers.union(policy.files).union(policy.clipboard) : []) ?? incomingPeers
+            let nextPeers = try contacts?.merge(account:account,selfPeer:identity,peers:incomingPeers,transfers:transfers,approved:policy.account.lowercased()==account.lowercased() ? policy.peers.union(policy.files).union(policy.clipboard) : []) ?? incomingPeers
+            if peers != nextPeers { peers = nextPeers }
             if recentOwner != identity {
                 recentOwner = identity
                 recentRecipients = []
@@ -595,8 +602,9 @@ struct BlipQueuedSend: Codable, Identifiable {
             }
             let nativeHost = backgroundEnabled && backgroundProcess?.isRunning == true
                 && NSRunningApplication.runningApplications(withBundleIdentifier: BlipMacEngine.bundleID).isEmpty
-            state = nativeHost ? "Ready in the background" : "Using desktop Blip"
-            problem = receiveProblem
+            let nextState = nativeHost ? "Ready in the background" : "Using desktop Blip"
+            if state != nextState { state = nextState }
+            if problem != receiveProblem { problem = receiveProblem }
             setActivity(true)
             let baseline=noticeSession != identity
             if baseline {

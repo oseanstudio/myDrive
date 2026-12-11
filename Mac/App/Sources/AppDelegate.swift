@@ -17,7 +17,6 @@ extension Notification.Name {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate {
     let appState = AppState()
     private var statusItem: NSStatusItem?
-    private lazy var parsecDrop = ParsecDrop(receiver: appState.blip)
     private let popover = NSPopover()
     private var releasePopoverTask: Task<Void, Never>?
     private var fullWindow: NSWindow?
@@ -42,13 +41,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        appState.blip.connectParsec = { [weak self] peer, edit in
-            self?.parsecDrop.connect(peer, edit: edit)
-        }
-        appState.blip.pairParsec = { [weak self] in
-            guard let self else { return }
-            self.parsecDrop.pairFromScreenshot(allowRememberedWindow: self.popover.isShown)
-        }
         SingleInstance.install { [weak self] in self?.showPopover() }
         setupStatusItem()
         setupPopover()
@@ -112,7 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        parsecDrop.stop()
         releasePopoverTask?.cancel()
         blipNotice.dismiss()
         timer?.invalidate()
@@ -296,7 +287,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             let root = PopupRootView().environmentObject(appState)
             popover.contentViewController = NSHostingController(rootView: root)
         }
-        parsecDrop.rememberFrontWindow()
         if target == nil, appState.busy == nil, appState.dialog == nil {
             appState.view = !appState.syncFolderOffers.isEmpty && appState.incomingBlipID == nil ? .sync : .transfers
         }
@@ -380,7 +370,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     private func observePopoverClick(_ event: NSEvent, isLocal: Bool) {
-        if event.type == .leftMouseDown { parsecDrop.beginPointerPress() }
         guard popover.isShown, NSApp.modalWindow == nil else { outsidePress = nil; return }
         let point = NSEvent.mouseLocation
         let inside = isLocal && (event.window === popover.contentViewController?.view.window ||

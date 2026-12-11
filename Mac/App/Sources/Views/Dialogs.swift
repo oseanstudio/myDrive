@@ -40,6 +40,7 @@ struct DialogContainer: View {
     private var title: String {
         switch dialog {
         case .share: return "Sync a folder"
+        case .shareExisting(let folder): return folder.label
         case .acceptFolder: return "Accept shared folder"
         case .devices: return "Devices"
         case .pending(_, let label): return "Pending files · \(label)"
@@ -59,6 +60,7 @@ struct DialogContainer: View {
     private var content: some View {
         switch dialog {
         case .share: ShareDialog(close: close)
+        case .shareExisting(let folder): ShareExistingSyncFolder(folder: folder, close: close)
         case .acceptFolder(let offer): AcceptSyncFolderDialog(offer: offer, close: close)
         case .devices: DevicesDialog()
         case .pending: PendingDialog()
@@ -139,6 +141,41 @@ struct ShareDialog: View {
                     ?? devices.first?.deviceID ?? ""
             }
         }
+    }
+}
+
+private struct ShareExistingSyncFolder: View {
+    @EnvironmentObject var app: AppState
+    let folder: ExistingSyncShare
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Currently sharing with").font(.caption.weight(.semibold))
+            if folder.current.isEmpty {
+                Text("No other devices").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(folder.current) { device in
+                Text(device.name).font(.caption).lineLimit(1).help(device.id)
+            }
+            Divider()
+            Text("Share with another device").font(.caption.weight(.semibold))
+            if folder.available.isEmpty {
+                Text("No other eligible devices").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(folder.available) { device in
+                Button {
+                    guard app.busy == nil else { return }
+                    app.shareFolder(path: folder.path, deviceId: device.id, skipBuild: false, expectedFolderID: folder.id)
+                    close()
+                } label: {
+                    Text(device.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .help(device.id)
+                .disabled(app.busy != nil)
+            }
+        }
+        .controlSize(.small)
     }
 }
 

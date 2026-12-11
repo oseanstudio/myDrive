@@ -331,6 +331,56 @@ fn syncthing_snapshot_resumes_an_expired_pause_after_restart() {
 }
 
 #[test]
+fn existing_share_lists_members_and_only_patches_the_new_device() {
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("shared");
+    let child = root.join("child");
+    std::fs::create_dir_all(&child).unwrap();
+    let members = json!([{"deviceID":"LOCAL"}, {"deviceID":"OLD","encryptionPassword":"keep"}]);
+    let folders = json!([
+        {"id":"studio","label":"Studio","path":root,"type":"receiveonly","paused":true,"devices":members},
+        {"id":"child","label":"Child","path":child,"devices":[{"deviceID":"LOCAL"},{"deviceID":"NESTED"}]},
+    ]);
+    let devices = json!([
+        {"deviceID":"LOCAL","name":"This computer"}, {"deviceID":"OLD","name":"Studio PC"},
+        {"deviceID":"NESTED","name":"Nested device"}, {"deviceID":"NEW","name":"Laptop"},
+        {"deviceID":"PAUSED","name":"Paused device","paused":true},
+        {"deviceID":"VAULT","name":"Encrypted device","untrusted":true}
+    ]);
+    let get = |target, body: serde_json::Value| Exchange {
+        method: "GET", target, status: 200, body: body.to_string(), expect_body: None, expected_header: None,
+    };
+    let (endpoint, worker) = server(vec![
+        get("/rest/config/folders?", folders.clone()),
+        get("/rest/system/status?", json!({"myID":"LOCAL"})),
+        get("/rest/config/devices?", devices.clone()),
+        get("/rest/config/devices?", devices),
+        get("/rest/system/status?", json!({"myID":"LOCAL"})),
+        get("/rest/config/folders?", folders.clone()),
+        get("/rest/config/folders?", folders),
+        Exchange {
+            method: "PATCH", target: "/rest/config/folders/studio?", status: 200, body: String::new(),
+            expect_body: Some(serde_json::to_vec(&json!({"devices":[members[0], members[1],
+                {"deviceID":"NEW","encryptionPassword":"","introducedBy":""}]})).unwrap()),
+            expected_header: None,
+        },
+    ]);
+    let api = crate::syncthing::Api::new(&crate::syncthing::Connection {
+        endpoint, api_key: "fixture".into(), certificate_pem: String::new(),
+    }).unwrap();
+    let targets = api.execute("share.targets", &json!({"local_path":root}), temp.path()).unwrap();
+    assert_eq!(targets["folder_id"], "studio");
+    assert_eq!(targets["current"], json!([{"id":"OLD","name":"Studio PC"}]));
+    assert_eq!(targets["available"], json!([{"id":"NEW","name":"Laptop"}]));
+    let result = api.execute("share", &json!({
+        "local_path":root,"device_id":"NEW","expected_folder_id":"studio",
+    }), temp.path()).unwrap();
+    assert_eq!(result["offered"], true);
+    worker.join().unwrap();
+}
+
+#[test]
 fn syncthing_pending_folders_keep_offer_identity_and_encryption() {
     let (host, worker) = server(vec![Exchange {
         method: "GET",

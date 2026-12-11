@@ -302,7 +302,41 @@ enum Wire<'a> {
 }
 
 impl<'a> Proto<'a> {
-    pub(super) fn parse(mut input: &'a [u8]) -> Result<Self> {
+    pub(super) fn parse(input: &'a [u8]) -> Result<Self> {
+        let mut message = Self::default();
+        message.read_fields(input)?;
+        Ok(message)
+    }
+
+    fn read_fields(&mut self, input: &'a [u8]) -> Result<()> {
+        self.0.clear();
+        Self::visit_fields(input, |tag, value| {
+            self.0.push((tag, value));
+            Ok(())
+        })
+    }
+
+    /// Walk repeated records without allocating an index for the whole message.
+    pub(super) fn visit_messages(
+        input: &'a [u8],
+        selected: u64,
+        mut visit: impl FnMut(&Self) -> Result<()>,
+    ) -> Result<()> {
+        let mut message = Self::default();
+        Self::visit_fields(input, |tag, value| {
+            if tag == selected {
+                let Wire::Bytes(data) = value else { return Err(INVALID) };
+                message.read_fields(data)?;
+                visit(&message)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn visit_fields(
+        mut input: &'a [u8],
+        mut visit: impl FnMut(u64, Wire<'a>) -> Result<()>,
+    ) -> Result<()> {
         fn take<'a>(input: &mut &'a [u8], count: usize) -> Result<&'a [u8]> {
             let (head, tail) = input.split_at_checked(count).ok_or(INVALID)?;
             *input = tail;
@@ -311,11 +345,12 @@ impl<'a> Proto<'a> {
         fn read(input: &mut &[u8]) -> Result<u64> {
             varint(|| Ok(take(input, 1)?[0]))
         }
-        let mut fields = Vec::new();
+        let mut count = 0;
         while !input.is_empty() {
-            if fields.len() == 200_000 {
+            if count == 200_000 {
                 return Err("native_response_too_large");
             }
+            count += 1;
             let key = read(&mut input)?;
             let tag = key >> 3;
             if !(1..=536_870_911).contains(&tag) {
@@ -337,9 +372,9 @@ impl<'a> Proto<'a> {
                 }
                 _ => return Err(INVALID),
             };
-            fields.push((tag, value));
+            visit(tag, value)?;
         }
-        Ok(Self(fields))
+        Ok(())
     }
 
     fn only(&self, tag: u64) -> Option<&Wire<'a>> {

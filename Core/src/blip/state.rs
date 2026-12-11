@@ -618,22 +618,20 @@ impl LocalPaths {
         completed: bool,
         dismissed: bool,
     ) -> Result<Contents> {
-        let metadata = Proto::parse(bytes)?;
         let mut locations = HashMap::new();
         if incoming && completed {
-            for item in metadata.messages(2) {
-                let item = item?;
+            Proto::visit_messages(bytes, 2, |item| {
                 let path = item.text(1);
                 if root_item(path) {
                     locations.insert(path, item.text(2));
                 }
-            }
+                Ok(())
+            })?;
         }
         let mut out = Contents::default();
         let mut link_count = 0;
         let mut item_count = 0;
-        for item in metadata.messages(1) {
-            let item = item?;
+        Proto::visit_messages(bytes, 1, |item| {
             let path = item.text(1);
             let kind = item.message(2)?;
             let file = kind.bytes(1).is_some() && !kind.has(2) && !kind.has(3) && !kind.has(4);
@@ -642,7 +640,7 @@ impl LocalPaths {
             out.total = out.total.saturating_add(size);
             item_count += 1;
             if !root_item(path) {
-                continue;
+                return Ok(());
             }
             if out.names.len() < 3 {
                 out.names.push(path.chars().take(160).collect());
@@ -663,7 +661,8 @@ impl LocalPaths {
                     out.files.push(json!({"name": path, "path": location, "is_directory": folder, "size": size}));
                 }
             }
-        }
+            Ok(())
+        })?;
         out.link_only =
             incoming && !dismissed && (1..=16).contains(&item_count) && item_count == link_count;
         Ok(out)
@@ -751,6 +750,21 @@ mod tests {
         assert_eq!(named.status["current_device_named"], true);
         assert_eq!(named.devices[0]["name"], "Mac");
         assert_eq!(named.devices[0]["user_name"], "Fixture username");
+    }
+
+    #[test]
+    fn large_pending_archives_preserve_the_exact_total_and_root_names() {
+        let mut archive = field(1, &[string(1, "project"), field(2, &field(2, &[]))].concat());
+        let file = field(2, &field(1, &number(1, 524_288)));
+        for index in 0..100_000 {
+            archive.extend(field(1, &[string(1, &format!("project/{index}.bin")), file.clone()].concat()));
+        }
+        let paths = LocalPaths { downloads: None, documents: None };
+        let contents = paths.contents(&archive, true, false, false).unwrap();
+        assert_eq!(contents.total, 52_428_800_000);
+        assert_eq!(contents.names, ["project"]);
+        assert!(contents.files.is_empty());
+        assert!(!contents.link_only);
     }
 
     #[test]

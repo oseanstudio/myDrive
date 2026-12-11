@@ -1,7 +1,6 @@
 // --diagnose <dir>: runs the self-test without user interaction, renders the
 // popup fixtures to PNG, and writes report.json. Mirrors Windows/App/Diagnostics.cs.
 import AppKit
-import CoreImage
 import SwiftUI
 
 enum Diagnostics {
@@ -16,7 +15,6 @@ enum Diagnostics {
                 guard PopupViewKind.tabs.prefix(2).map(\.label) == ["Blip", "Syncthing"] else {
                     throw BlipReceiverError.message("The view tabs must start with Blip and Syncthing.")
                 }
-                try checkParsecBadge(directory: directory)
                 try checkBlipSignInPaste()
                 try checkFieldEditShortcuts()
                 let failedSync = Snapshot(from: ["folders": [
@@ -58,6 +56,19 @@ enum Diagnostics {
                            height: PopupMetrics.maxHeight, to: directory.appendingPathComponent(file), scheme: scheme)
                     captures.append(file)
                 }
+                guard let share = ExistingSyncShare(["folder_id": "studio", "path": "/tmp/studio", "label": "Studio",
+                    "current": [["id": "desktop", "name": "Studio desktop"]],
+                    "available": [["id": "laptop", "name": "A long laptop name for overflow checking"]]]) else {
+                    throw BlipReceiverError.message("The existing share fixture was invalid.")
+                }
+                incoming.dialog = .shareExisting(share)
+                for scheme in [ColorScheme.light, .dark] {
+                    let file = "quick-share-existing-\(scheme == .light ? "light" : "dark").png"
+                    render(PopupRootView().environmentObject(incoming).environment(\.colorScheme, scheme),
+                           height: PopupMetrics.maxHeight, to: directory.appendingPathComponent(file), scheme: scheme)
+                    captures.append(file)
+                }
+                incoming.dialog = nil
                 let state=AppState(),receiver=BlipReceiver(root:directory.appendingPathComponent("blip-fixture"))
                 guard state.view == .transfers else {
                     throw BlipReceiverError.message("The app must open to Send by default.")
@@ -309,52 +320,6 @@ enum Diagnostics {
         report["layout"] = layout
         report["captures"] = captures
         return report
-    }
-
-    private static func checkParsecBadge(directory: URL) throws {
-        let account = "11111111-1111-4111-8111-111111111111"
-        let local = "22222222-2222-4222-8222-222222222222"
-        let remote = "33333333-3333-4333-8333-333333333333"
-        let alternate = "44444444-4444-4444-8444-444444444444"
-        let owner = account + ":" + local
-        let expected = account + ":" + remote
-        let now = Date(timeIntervalSince1970: 3000)
-        func code(_ user: String, _ device: String, _ interval: Int) -> String {
-            "mydrive-parsec-v1:" + user.replacingOccurrences(of: "-", with: "") + ":" +
-                device.replacingOccurrences(of: "-", with: "") + ":\(interval)"
-        }
-        let valid = code(account, remote, 100)
-        let contact = code(alternate, remote, 100)
-        let contactPeer = alternate + ":" + remote
-        guard ParsecBadge.match([valid, valid, "unrelated QR"], owner: owner, recipients: [expected], now: now) == expected,
-              ParsecBadge.match([contact], owner: owner, recipients: [contactPeer], now: now) == contactPeer,
-              ParsecBadge.match([contact], owner: owner, recipients: [expected], now: now) == nil,
-              ParsecBadge.match([contact, valid], owner: owner, recipients: [expected, contactPeer], now: now) == nil,
-              ParsecBadge.match([code(account, local, 100)], owner: owner, recipients: [owner], now: now) == nil,
-              ParsecBadge.match([code(account, remote, 89)], owner: owner, recipients: [expected], now: now) == nil else {
-            throw BlipReceiverError.message("Parsec badge matching accepted an ambiguous, stale or unrelated device.")
-        }
-
-        guard let code = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data(valid.utf8)])?.outputImage else {
-            throw BlipReceiverError.message("Could not generate a Parsec screenshot fixture.")
-        }
-        let image = code.transformed(by: CGAffineTransform(scaleX: 6, y: 6))
-        let background = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: image.extent.insetBy(dx: -24, dy: -24))
-        let padded = image.composited(over: background)
-        guard let rendered = CIContext().createCGImage(padded, from: padded.extent),
-              let png = NSBitmapImageRep(cgImage: rendered).representation(using: .png, properties: [:]) else {
-            throw BlipReceiverError.message("Could not render a Parsec screenshot fixture.")
-        }
-        let file = directory.appendingPathComponent("parsec-screenshot-fixture.png")
-        try png.write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let screenshots: [ParsecBadge.Screenshot] = [.clipboard(png), .file(file)]
-        for screenshot in screenshots {
-            let values = try ParsecBadge.read(screenshot)
-            guard ParsecBadge.match(values, owner: owner, recipients: [expected], now: now) == expected else {
-                throw BlipReceiverError.message("Local Parsec screenshot decoding did not identify the expected device.")
-            }
-        }
     }
 
     // MARK: - Checks

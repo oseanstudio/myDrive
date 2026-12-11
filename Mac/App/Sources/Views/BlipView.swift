@@ -61,12 +61,6 @@ struct BlipView: View {
             })) { receiver.suggestRecipients(query, immediate: true) }
                 .frame(height: 24)
                 .disabled(!receiver.connected)
-
-            Button("Pair Parsec") { receiver.pairParsec?() }
-            .controlSize(.small)
-            .fixedSize()
-            .disabled(!receiver.connected || receiver.pairParsec == nil)
-            .help("Pair a Parsec window from a screenshot")
         }
     }
 
@@ -303,10 +297,6 @@ struct BlipView: View {
         .disabled(receiver.sending || receiver.preparingSend)
         .contextMenu {
             Button("Paste and send") { receiver.pasteAndSend(to: peer) }
-            if let connect = receiver.connectParsec {
-                Button("Connect with Parsec") { connect(peer, false) }
-                Button("Edit Parsec computer…") { connect(peer, true) }
-            }
         }
     }
 
@@ -378,10 +368,6 @@ struct BlipView: View {
             }
         }
         if let removing { Button("Remove") { receiver.archiveRecipient(removing, peer: peer) } }
-        if let peer, let connect = receiver.connectParsec {
-            Button("Connect with Parsec") { connect(peer, false) }
-            Button("Edit Parsec computer…") { connect(peer, true) }
-        }
     }
 
     private func inlinePermissions(_ name: String, target: String, peer: BlipPeer?) -> some View {

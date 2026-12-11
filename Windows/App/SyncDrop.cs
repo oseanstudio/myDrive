@@ -5,10 +5,13 @@ namespace MyDrive;
 
 public sealed partial class MainWindow
 {
+    private bool reviewingSyncShare;
+
     private async Task ShowSyncDrop(List<string> paths)
     {
         if (busy || modalDepth > 0 || paths.Count is 0 or > 256 || diagnosticMode) return;
         NavigateQuick("sync");
+        if (paths.Count == 1 && Directory.Exists(paths[0]) && await ReviewSyncShare(paths[0])) return;
         if (!syncSnapshot.HasValue)
             syncSnapshot = await SyncthingService.Call("snapshot", new { }, CancellationToken.None);
         var devices = QuickPeers(includePaused: false);
@@ -85,6 +88,62 @@ public sealed partial class MainWindow
                 : "This selection is shared for two-way sync.");
             await RefreshSyncthing();
         });
+    }
+
+    private async Task<bool> ReviewSyncShare(string path, string? expectedFolderId = null)
+    {
+        if (busy || modalDepth > 0 || reviewingSyncShare) return true;
+        reviewingSyncShare = true;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var targets = await SyncthingService.Call("share.targets", new
+            {
+                local_path = path, expected_folder_id = expectedFolderId
+            }, timeout.Token);
+            string folderId = S(targets, "folder_id");
+            if (folderId.Length == 0) return false;
+            if (busy || modalDepth > 0 || quitting || !AppWindow.IsVisible || currentView != "sync") return true;
+
+            var rows = new StackPanel { Spacing = 4 };
+            var title = S(targets, "label");
+            var dialog = SyncDropDialog(title.Length == 0 ? DropItemName(path) : title, rows);
+            rows.Children.Add(QuickText("Currently sharing with", 12, true));
+            var current = Items(targets, "current").OrderBy(device => S(device, "name"), StringComparer.CurrentCultureIgnoreCase).ToArray();
+            if (current.Length == 0) rows.Children.Add(QuickText("No other devices", 12));
+            foreach (var peer in current)
+            {
+                var name = QuickText(S(peer, "name"), 12);
+                ToolTipService.SetToolTip(name, S(peer, "id"));
+                rows.Children.Add(name);
+            }
+            rows.Children.Add(QuickText("Share with another device", 12, true));
+            var available = Items(targets, "available").Select(peer => new Peer(S(peer, "id"), S(peer, "name"), false))
+                .OrderBy(peer => peer.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            if (available.Count == 0) rows.Children.Add(QuickText("No other eligible devices", 12));
+            Peer? selected = null;
+            AddSyncDropDevices(rows, available, peer => { selected = peer; dialog.Hide(); });
+            await ShowDialog(dialog);
+            if (selected is { } target)
+            {
+                await Run("Share folder", async token =>
+                {
+                    await SyncthingService.Call("share", new
+                    {
+                        local_path = S(targets, "path"), expected_folder_id = folderId, device_id = target.Id
+                    }, token);
+                    await RefreshSyncthing();
+                    Info("Offered to " + target.Name, "Accept the folder on the other device.");
+                });
+            }
+            return true;
+        }
+        catch (Exception error)
+        {
+            Error(error);
+            return true;
+        }
+        finally { reviewingSyncShare = false; }
     }
 
     private ContentDialog SyncDropDialog(string title, StackPanel rows) => new() {

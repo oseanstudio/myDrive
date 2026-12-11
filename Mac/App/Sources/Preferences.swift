@@ -24,7 +24,6 @@ struct Preferences: Codable, Equatable {
     var blipBackgroundReceiving: Bool? = nil
     var blipDownloadDirectory: String? = nil
     var previousBlipDownloadDirectories: [String]? = nil
-    var parsecComputers: [String: String]? = nil
     /// SMB shares (`user@host/share`) seen mounted on this Mac, so ones that
     /// drop off the mount list can be remounted automatically.
     var knownSmbShares: [String] = []
@@ -47,7 +46,6 @@ struct Preferences: Codable, Equatable {
         case blipBackgroundReceiving = "blip_background_receiving"
         case blipDownloadDirectory = "blip_download_directory"
         case previousBlipDownloadDirectories = "previous_blip_download_directories"
-        case parsecComputers = "parsec_computers"
         case knownSmbShares = "known_smb_shares"
     }
 }

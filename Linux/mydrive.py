@@ -188,6 +188,8 @@ class MyDrive(Gtk.Application):
             title = stack.get_visible_child_name()
             if title in tab_buttons:
                 tab_buttons[title].set_active(True)
+            if title == "Send":
+                self.transfer_view.render_if_visible()
             if title == "Sync" and not self.fixture:
                 if not self.browse and not self.sync_attention and self.sync_issue_folder is None:
                     self.render_sync()
@@ -213,6 +215,7 @@ class MyDrive(Gtk.Application):
             self.window.connect("notify::visible", check_visible_storage)
         self.transfer_view = TransferView(self, self.pages["Send"], self.blip)
         self.window.connect("notify::visible", lambda *_: self.transfer_view.move_incoming_inline())
+        self.window.connect("notify::visible", lambda *_: self.transfer_view.render_if_visible())
         self.render_activity()
         self.render_settings()
         self.window.present()
@@ -668,12 +671,65 @@ class MyDrive(Gtk.Application):
         if self.fixture or self.stopping or self.file_picker_depth:
             return
         self.stack.set_visible_child_name("Sync")
+        if len(paths) == 1 and Path(paths[0]).is_dir():
+            self.review_sync_share(paths[0], on_new=lambda: self.choose_sync_drop_target(paths))
+            return
+        self.choose_sync_drop_target(paths)
+
+    def choose_sync_drop_target(self, paths):
         if not self.snapshot.get("devices"):
             self.work("sync", "", lambda: self.sync.request("snapshot"),
                       lambda snapshot: self.sync_drop_targets(paths, snapshot),
                       quiet=True, queue=True, on_error=self.announce)
             return
         self.sync_drop_targets(paths, self.snapshot)
+
+    def review_sync_share(self, path, expected_id=None, on_new=None):
+        payload = {"local_path": path, "expected_folder_id": expected_id}
+
+        def ready(targets):
+            if not self.main_window_visible() or self.stack.get_visible_child_name() != "Sync":
+                return
+            if targets.get("folder_id"):
+                self.show_existing_sync_share(targets)
+            elif on_new:
+                on_new()
+
+        self.work("sync", "Check synced devices",
+                  lambda: self.sync.request("share.targets", **payload), ready)
+
+    def show_existing_sync_share(self, targets):
+        title = targets.get("label") or Path(targets["path"]).name
+        dialog = Gtk.Dialog(title=title, transient_for=self.window, modal=True)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.connect("response", lambda window, _: window.close())
+        fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        fields.append(label("Currently sharing with", "heading"))
+        current = sorted(targets["current"], key=lambda device: device["name"].casefold())
+        if not current:
+            fields.append(label("No other devices", "dim-label"))
+        for device in current:
+            item = label(device["name"])
+            item.set_tooltip_text(device["id"])
+            fields.append(item)
+
+        def share(device):
+            dialog.close()
+            self.work("sync", "Share folder",
+                      lambda: self.sync.request("share", local_path=targets["path"],
+                                                expected_folder_id=targets["folder_id"], device_id=device["id"]),
+                      lambda _: self.refresh_sync(quiet=True))
+
+        fields.append(label("Share with another device", "heading"))
+        available = sorted(targets["available"], key=lambda device: device["name"].casefold())
+        if not available:
+            fields.append(label("No other eligible devices", "dim-label"))
+        for device in available:
+            action = button(device["name"], lambda device=device: share(device))
+            action.set_tooltip_text(device["id"])
+            fields.append(action)
+        dialog.get_content_area().append(self.scrolled_list(fields, height=238))
+        self.present_dialog(dialog)
 
     def sync_drop_targets(self, paths, snapshot):
         devices = {device["deviceID"]: device.get("name") or device["deviceID"]
@@ -920,6 +976,7 @@ class MyDrive(Gtk.Application):
             peers = [devices[key].get("name") or key for key in folder.get("device_ids", []) if key in devices]
             detail = " · ".join([state] + ([f"{need} pending"] if need else []) + peers)
             actions = menu([
+                ("Share with another device…", lambda f=folder: self.review_sync_share(f["path"], f["id"])),
                 ("Pause" if not folder.get("paused") else "Resume",
                  lambda f=folder: self.sync_action(f, "pause", paused=not f.get("paused"))),
                 ("Pause until…", lambda f=folder: self.choose_sync_pause(f)),

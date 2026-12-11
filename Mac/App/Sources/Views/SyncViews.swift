@@ -307,6 +307,7 @@ struct FolderRow: View {
                     }
                 }
                 Button("Choose files") { app.openFolderFiles(folder) }
+                Button("Share with another device…") { app.reviewSyncShare(path: folder.path, expectedFolderID: folder.id) }
                 Button("Open local folder") { app.openLocalFolder(folder.path) }
                 Button("Device progress") { app.openDeviceProgress(folder) }
                 Button("Pause until…") { app.chooseSyncPause(folder) }

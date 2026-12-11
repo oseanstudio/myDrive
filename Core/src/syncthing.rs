@@ -620,6 +620,7 @@ impl Api {
                 };
                 self.share(data, matches!(action, "share" | "share.drop"), data_dir, drop.as_ref())
             }
+            "share.targets" => self.share_targets(data),
             "snapshot" => self.snapshot_with_schedule(data_dir),
             "pending_folders" => Ok(json!(self.pending_folder_offers()?)),
             "accept_folder" => self.accept_folder_offer(data, data_dir),
@@ -980,6 +981,52 @@ impl Api {
         Ok(json!({"folder_id": id, "path": destination, "paused": actual["paused"]}))
     }
 
+    fn share_targets(&self, data: &Value) -> Result<Value, String> {
+        let path = data["local_path"].as_str().ok_or("Choose a local folder.")?;
+        let selected = if data["expected_folder_id"].is_string() { absolute_configured_path(path)? } else { path.into() };
+        let root = selected.canonicalize().map_err(|_| "The selected folder does not exist or cannot be opened.")?;
+        if !root.is_dir() {
+            return Err("Choose a local folder.".into());
+        }
+        let folders = self.get(&["rest", "config", "folders"], &[])?;
+        let roots = configured_roots(&folders)?;
+        let folder = exact_share_root(&root, &roots)?;
+        if let Some(expected) = data["expected_folder_id"].as_str() {
+            if folder.and_then(|folder| folder["id"].as_str()) != Some(expected) {
+                return Err("This sync folder moved or was removed. Refresh Syncthing and try again.".into());
+            }
+        }
+        let Some(folder) = folder else {
+            return Ok(json!({"folder_id": null}));
+        };
+        let system = self.get(&["rest", "system", "status"], &[])?;
+        let local = system["myID"].as_str().ok_or("Cannot identify the local Syncthing device.")?;
+        let devices = self.get(&["rest", "config", "devices"], &[])?;
+        let devices = devices.as_array().ok_or("Cannot read the paired Syncthing devices.")?;
+        let current = share_members(folder)?;
+        let mut unavailable = current.clone();
+        for (neighbor, path) in &roots {
+            if overlapping_share_paths(&root, path) {
+                unavailable.extend(share_members(neighbor)?);
+            }
+        }
+        let names: std::collections::HashMap<_, _> = devices.iter()
+            .filter_map(|device| Some((device["deviceID"].as_str()?, device["name"].as_str()?))).collect();
+        let caption = |id: &str| {
+            let name = names.get(id).copied().filter(|name| !name.trim().is_empty())
+                .map(str::to_owned).unwrap_or_else(|| id.chars().take(7).collect());
+            json!({"id": id, "name": name})
+        };
+        let current: Vec<_> = current.into_iter().filter(|id| *id != local).map(caption).collect();
+        let available: Vec<_> = devices.iter()
+            .filter(|device| device["paused"] != true && device["untrusted"] != true && folder["type"] != "receiveencrypted")
+            .filter_map(|device| device["deviceID"].as_str())
+            .filter(|id| !id.is_empty() && *id != local && !unavailable.contains(id))
+            .map(caption).collect();
+        Ok(json!({"folder_id": folder["id"], "label": folder["label"], "path": friendly_path(&root),
+            "current": current, "available": available}))
+    }
+
     fn share(&self, data: &Value, apply: bool, data_dir: &Path, drop: Option<&DropSelection>) -> Result<Value, String> {
         let root = if let Some(selection) = drop {
             selection.root.clone()
@@ -1014,11 +1061,22 @@ impl Api {
         if device["untrusted"].as_bool().unwrap_or(false) {
             return Err("This device requires encrypted sharing. Configure its encryption password in Syncthing before sharing from myDrive.".into());
         }
-        if drop.is_some() && device["paused"].as_bool() == Some(true) {
+        let expected = data["expected_folder_id"].as_str();
+        if (drop.is_some() || expected.is_some()) && device["paused"].as_bool() == Some(true) {
             return Err("Resume this Syncthing device before starting a new share.".into());
         }
         let folders = self.get(&["rest", "config", "folders"], &[])?;
         let (existing, overlaps) = plan_share(&root, &folders, local_id, target)?;
+        if let Some(expected) = expected {
+            let folder = existing.as_ref().filter(|folder| folder["id"] == expected)
+                .ok_or("This sync folder moved or was removed. Refresh Syncthing and try again.")?;
+            if folder["type"] == "receiveencrypted" {
+                return Err("Open Syncthing to add a device to this encrypted folder.".into());
+            }
+            if share_members(folder)?.contains(target) {
+                return Err("This device already shares the folder.".into());
+            }
+        }
         let generated_id = format!(
             "mydrive-{}",
             &hex::encode(sha2::Sha256::digest(root.to_string_lossy().as_bytes()))[..16]
@@ -1159,12 +1217,9 @@ impl Api {
                 Some(&json!({"devices":shared})),
             )?;
         }
-        self.call(
-            "PATCH",
-            &["rest", "config", "folders", &id],
-            &[],
-            Some(&json!({"paused":false})),
-        )?;
+        if created {
+            self.call("PATCH", &["rest", "config", "folders", &id], &[], Some(&json!({"paused":false})))?;
+        }
         Ok(result)
     }
 }
@@ -1305,6 +1360,27 @@ fn plan_share(
     local: &str,
     target: &str,
 ) -> Result<(Option<Value>, Vec<Value>), String> {
+    let roots = configured_roots(folders)?;
+    let existing = exact_share_root(root, &roots)?;
+    let mut proposed = std::collections::BTreeSet::from([target]);
+    if let Some(folder) = existing {
+        proposed.extend(share_members(folder)?);
+    }
+    proposed.remove(local);
+    let mut overlaps = Vec::new();
+    for (folder, path) in roots {
+        if !overlapping_share_paths(root, &path) {
+            continue;
+        }
+        if !proposed.is_disjoint(&share_members(folder)?) {
+            return Err(format!("This folder and '{}' would both sync with the same device. Choose a device that does not already sync the overlapping folder. Its existing sync stays unchanged.",folder["label"].as_str().filter(|s|!s.is_empty()).unwrap_or("another folder")));
+        }
+        overlaps.push(json!({"folder_id":folder["id"],"label":folder["label"],"relationship":if root.starts_with(&path){"parent"}else{"child"}}));
+    }
+    Ok((existing.cloned(), overlaps))
+}
+
+fn configured_roots(folders: &Value) -> Result<Vec<(&Value, std::path::PathBuf)>, String> {
     let all = folders
         .as_array()
         .ok_or("Invalid Syncthing folders response.")?;
@@ -1315,43 +1391,25 @@ fn plan_share(
         )?;
         roots.push((folder, configured_share_path(path)?));
     }
-    let matches: Vec<_> = roots.iter().filter(|(_, path)| path == root).collect();
-    if matches.len() > 1 {
+    Ok(roots)
+}
+
+fn exact_share_root<'a>(root: &Path, roots: &[(&'a Value, std::path::PathBuf)]) -> Result<Option<&'a Value>, String> {
+    let mut matches = roots.iter().filter(|(_, path)| path == root);
+    let folder = matches.next().map(|(folder, _)| *folder);
+    if matches.next().is_some() {
         return Err("More than one sync folder uses this path. Resolve the duplicate roots in Syncthing before sharing.".into());
     }
-    let existing = matches.first().map(|(folder, _)| (*folder).clone());
-    let mut proposed = std::collections::BTreeSet::from([target]);
-    if let Some(folder) = &existing {
-        for device in folder["devices"]
-            .as_array()
-            .ok_or("Cannot verify this folder's shared devices.")?
-        {
-            proposed.insert(
-                device["deviceID"]
-                    .as_str()
-                    .ok_or("A shared device has no ID.")?,
-            );
-        }
-    }
-    proposed.remove(local);
-    let mut overlaps = Vec::new();
-    for (folder, path) in roots {
-        if path == root || !(root.starts_with(&path) || path.starts_with(root)) {
-            continue;
-        }
-        let members = folder["devices"]
-            .as_array()
-            .ok_or("Cannot verify the overlapping folder's shared devices.")?;
-        if members.iter().any(|device| {
-            device["deviceID"]
-                .as_str()
-                .is_none_or(|id| id != local && proposed.contains(id))
-        }) {
-            return Err(format!("This folder and '{}' would both sync with the same device. Choose a device that does not already sync the overlapping folder. Its existing sync stays unchanged.",folder["label"].as_str().filter(|s|!s.is_empty()).unwrap_or("another folder")));
-        }
-        overlaps.push(json!({"folder_id":folder["id"],"label":folder["label"],"relationship":if root.starts_with(&path){"parent"}else{"child"}}));
-    }
-    Ok((existing, overlaps))
+    Ok(folder)
+}
+
+fn share_members(folder: &Value) -> Result<std::collections::BTreeSet<&str>, String> {
+    folder["devices"].as_array().ok_or("Cannot verify this folder's shared devices.")?
+        .iter().map(|device| device["deviceID"].as_str().ok_or_else(|| "A shared device has no ID.".into())).collect()
+}
+
+fn overlapping_share_paths(root: &Path, other: &Path) -> bool {
+    root != other && (root.starts_with(other) || other.starts_with(root))
 }
 
 // Resolve aliases even when the last components are temporarily missing.

@@ -83,6 +83,7 @@ struct VersionGroup: Identifiable {
 
 enum DialogKind: Identifiable {
     case share
+    case shareExisting(ExistingSyncShare)
     case acceptFolder(SyncthingFolderOffer)
     case devices
     case pending(String, String)      // folderId, label
@@ -97,6 +98,7 @@ enum DialogKind: Identifiable {
     var id: String {
         switch self {
         case .share: return "share"
+        case .shareExisting(let folder): return "share-existing-" + folder.id
         case .acceptFolder(let offer): return "accept-folder-" + offer.id
         case .devices: return "devices"
         case .pending: return "pending"
@@ -974,12 +976,12 @@ final class AppState: ObservableObject {
         }
     }
 
-    func shareFolder(path: String, deviceId: String, skipBuild: Bool) {
+    func shareFolder(path: String, deviceId: String, skipBuild: Bool, expectedFolderID: String? = nil) {
         perform("Sync a folder", connection: path) {
+            var payload: JSON = ["local_path": path, "device_id": deviceId, "skip_build": skipBuild]
+            if let expectedFolderID { payload["expected_folder_id"] = expectedFolderID }
             let raw = try await self.syncthing.call("share",
-                                                    payload: ["local_path": path,
-                                                              "device_id": deviceId,
-                                                              "skip_build": skipBuild],
+                                                    payload: payload,
                                                     timeout: 60)
             let result = (raw as? JSON) ?? [:]
             let device = result.str("device_name")

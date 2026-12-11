@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-struct BlipPeer: Identifiable, Codable {
+struct BlipPeer: Identifiable, Codable, Equatable {
     let peer: String
     var name: String
     var contact: String? = nil
@@ -43,7 +43,7 @@ struct BlipReceivedItem:Identifiable,Codable,Equatable {
     var id:String{path}
     var displayName:String{String(name.filter{!$0.unicodeScalars.contains(where:{CharacterSet.controlCharacters.contains($0)})}.prefix(160))}
 }
-struct BlipTransfer: Identifiable, Codable {
+struct BlipTransfer: Identifiable, Codable, Equatable {
     let transfer_id: String
     let peer: String
     let direction: String

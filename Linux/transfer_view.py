@@ -101,6 +101,7 @@ class TransferView:
         self.next_relay_discovery = 0
         self.next_poll = 0
         self.delivery = None
+        self.needs_render = False
         self.receive_window = None
         self.current_incoming = None
         self.inline_preview_id = None
@@ -108,7 +109,6 @@ class TransferView:
         self.dismissed_incoming = set()
         self.receive_errors = {}
         self.receive_style = None
-        self.parsec_drop = None
         self.error = ""
         self.connecting_to_send = False
         self.cancelling_sends = set()
@@ -352,14 +352,14 @@ class TransferView:
                 self.dismiss_incoming(self.current_incoming["transfer_id"])
             if snapshot != self.snapshot or self.error:
                 self.snapshot, self.error = snapshot, ""
-                self.render()
+                self.needs_render = True
             for uri in urls:
                 if self.app.preferences.get("blip_open", True):
                     self.app.open_uri(uri)
             for transfer in notices:
                 if completed(transfer):
                     self.delivery = transfer
-                    self.render()
+                    self.needs_render = True
                 self.present_incoming(transfer, announce=True)
             if self.current_incoming:
                 current_id = self.current_incoming["transfer_id"]
@@ -368,15 +368,23 @@ class TransferView:
                     self.present_incoming(current)
             for transfer in copies:
                 self.copy_automatically(transfer, self.owner(snapshot))
+            self.render_if_visible()
 
         def failed(message):
             self.next_poll = monotonic() + 10
             if self.error != message:
                 self.error = message
-                self.render()
+                self.needs_render = True
+                self.render_if_visible()
         self.app.work("blip", "Refresh Blip", poll, arrived, quiet=quiet, on_error=failed)
 
+    def render_if_visible(self):
+        if (self.needs_render and self.app.main_window_visible()
+                and self.app.stack.get_visible_child_name() == "Send"):
+            self.render()
+
     def render(self):
+        self.needs_render = False
         focused = self.recipient_entry.is_focus()
         if self.recipient_entry.get_parent() is not None:
             self.recipient_entry.get_parent().remove(self.recipient_entry)
@@ -703,9 +711,6 @@ class TransferView:
             controls.append(name_label)
         if peer:
             actions.append(("Send folder…", lambda: self.choose_files(folder=True, peer=peer, owner=owner)))
-            actions.append(("Connect with Parsec", lambda: self.connect_parsec(owner, peer, name)))
-            actions.append(("Edit Parsec computer…", lambda: self.connect_parsec(owner, peer, name, edit=True)))
-            actions.append(("Open drop target…", lambda: self.open_parsec_drop(owner, peer, name)))
         if items:
             controls.append(label("Sending", "dim-label"))
             if cancel := self.send_cancel_control(items, name):
@@ -792,93 +797,6 @@ class TransferView:
             return False
         self.send(peer, paths, expected_owner=owner)
         return True
-
-    def connect_parsec(self, owner, peer, name, edit=False):
-        if owner != self.owner(self.snapshot) or self.app.fixture:
-            return
-        key = owner + "/" + peer
-        computers = self.app.preferences.get("parsec_computers", {})
-        host = computers.get(key)
-
-        def launch(host_id):
-            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", host_id):
-                self.app.announce("Enter the Peer ID shown in Parsec’s Computers tab.")
-                return
-            try:
-                process = Gio.Subprocess.new(["/usr/bin/parsecd", "peer_id=" + host_id], Gio.SubprocessFlags.NONE)
-            except GLib.Error:
-                self.app.announce("Could not open Parsec. Check that it’s installed.")
-                return
-            self.open_parsec_drop(owner, peer, name, process)
-
-        if host and not edit:
-            launch(host)
-            return
-
-        entry = Gtk.Entry(text=host or "", placeholder_text="Parsec Peer ID",
-                          max_length=64, activates_default=True)
-
-        def save():
-            if owner != self.owner(self.snapshot):
-                return
-            value = entry.get_text().strip()
-            updated = dict(self.app.preferences.get("parsec_computers", {}))
-            if edit and not value:
-                updated.pop(key, None)
-            elif re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
-                updated[key] = value
-            else:
-                self.app.announce("Enter the Peer ID shown in Parsec’s Computers tab.")
-                return
-            self.app.change_preference("parsec_computers", updated)
-            if edit:
-                if self.parsec_drop:
-                    self.parsec_drop.close()
-            elif self.app.preferences.get("parsec_computers", {}).get(key) == value:
-                launch(value)
-
-        explanation = label("Copy the Peer ID from Parsec’s Computers tab. A connection opened from myDrive sends drops to " + name + ".")
-        if edit:
-            explanation.set_text(explanation.get_text() + " Clear the ID to unlink.")
-        self.app.dialog("Link a Parsec computer", "Save" if edit else "Save & Connect", [explanation, entry], save)
-
-    def open_parsec_drop(self, owner, peer, name, process=None):
-        if owner != self.owner(self.snapshot) or self.app.fixture:
-            return
-        if self.parsec_drop:
-            self.parsec_drop.close()
-        window = Gtk.Window(application=self.app, title="myDrive · Parsec", resizable=False)
-        window.set_default_size(248, 110)
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                          margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
-        content.append(label("Send to " + name, "heading"))
-        content.append(Gtk.Label(label="Drop files or folders here", xalign=0))
-        window.set_child(content)
-        drop = Gtk.DropTarget.new(Gdk.FileList.__gtype__, Gdk.DragAction.COPY)
-
-        def dropped(_, value, x, y):
-            if not self.drop_on_recipient(owner, peer, value):
-                return False
-            window.close()
-            return True
-
-        def closed(_):
-            if self.parsec_drop is window:
-                self.parsec_drop = None
-            return False
-
-        drop.connect("drop", dropped)
-        content.add_controller(drop)
-        window.connect("close-request", closed)
-        self.parsec_drop = window
-        if process:
-            def exited(child, result):
-                child.wait_finish(result)
-                if self.parsec_drop is window:
-                    window.close()
-            process.wait_async(None, exited)
-        window.present()
-        self.app.dismiss_compact()
 
     def accept(self, transfer):
         identifier = transfer["transfer_id"]

@@ -184,7 +184,7 @@ class AirDropSession:
         if report.get("mode") in ("shared", "concurrent"):
             self.radio()
         else:
-            self.show("Owly may disconnect Wi-Fi during this session. This can interrupt Parsec and other transfers.",
+            self.show("Owly may disconnect Wi-Fi during this session. This can interrupt network connections and transfers.",
                       [("Start AirDrop", lambda: self.launch(self.radio))])
 
     def command(self, args, timeout, check=True):

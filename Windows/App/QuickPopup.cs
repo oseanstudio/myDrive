@@ -165,6 +165,7 @@ public sealed partial class MainWindow
         foreach(var peer in FolderPeers(folder)){var entry=new MenuFlyoutItem{Text=peer.Name+" · "+peer.State,IsEnabled=false};ToolTipService.SetToolTip(entry,peer.Id);sharing.Items.Add(entry);}
         if(sharing.Items.Count>0){menu.Items.Add(sharing);menu.Items.Add(new MenuFlyoutSeparator());}
         MenuAction(menu,"Choose files",()=>_=OpenSyncFolder(id,label,""));
+        MenuAction(menu,"Share with another device…",()=>_=ReviewSyncShare(S(folder,"path"),id));
         MenuAction(menu,"Open local folder",()=>OpenPath(S(folder,"path")));
         MenuAction(menu,"Device progress",()=>_=ShowSyncInfo(id,"device_progress","Device progress"));
         MenuAction(menu,"Pause until…",()=>_=ChooseSyncPause(folder));

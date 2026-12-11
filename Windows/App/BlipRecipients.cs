@@ -428,14 +428,11 @@ public sealed partial class MainWindow
     private string expandedBlipSender = "";
     private string expandedBlipOwner = "";
 
-    private static Button BlipRecipientOptions(string name, Action? edit = null, Action? remove = null,
-                                              Action? connectParsec = null, Action? editParsec = null)
+    private static Button BlipRecipientOptions(string name, Action? edit = null, Action? remove = null)
     {
         var options = FlatBlipButton(QuickIcon("\uE713", "Options for " + name, () => { }));
         var menu = new MenuFlyout();
         if (edit != null) MenuAction(menu, "Edit name…", edit);
-        if (connectParsec != null) MenuAction(menu, "Connect with Parsec", connectParsec);
-        if (editParsec != null) MenuAction(menu, "Edit Parsec computer…", editParsec);
         if (remove != null) MenuAction(menu, "Remove", remove);
         options.Flyout = menu;
         return options;
@@ -584,8 +581,6 @@ public sealed partial class MainWindow
             var alternatives = new MenuFlyout();
             MenuAction(alternatives, "Send folder…", () => _ = SendToBlipRecipient(owner, device, folder: true));
             MenuAction(alternatives, "Paste and send", () => _ = SendToBlipRecipient(owner, device, paste: true));
-            MenuAction(alternatives, "Connect with Parsec", () => _ = ConnectParsec(owner, device));
-            MenuAction(alternatives, "Edit Parsec computer…", () => _ = ConnectParsec(owner, device, edit: true));
             send.ContextFlyout = alternatives;
             row.Children.Add(send);
             EnableRecipientDrop(row, owner, device, name);
@@ -604,9 +599,7 @@ public sealed partial class MainWindow
             var extras = BlipRecipientOptions(name,
                 edit: remove != null ? () => _ = RenameRecentRecipient(owner, remove, name, nickname, device.IsPerson, device)
                     : deviceShortcut ? () => _ = RenameBlipDevice(owner, name, device, nickname) : null,
-                remove: remove == null ? null : () => _ = UpdateRecentRecipients("archive", owner, device.History ? null : device, target: remove),
-                connectParsec: device.History ? null : () => _ = ConnectParsec(owner, device),
-                editParsec: device.History ? null : () => _ = ConnectParsec(owner, device, edit: true));
+                remove: remove == null ? null : () => _ = UpdateRecentRecipients("archive", owner, device.History ? null : device, target: remove));
             var gear = QuickIcon("\uE713", "Sender permissions for " + name,
                 () => ToggleBlipRecipientPermissions(owner, device.Peer));
             if (editing)

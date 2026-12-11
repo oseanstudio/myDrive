@@ -1,5 +1,34 @@
 import SwiftUI
 
+struct ExistingSyncShare {
+    struct Device: Identifiable {
+        let id: String
+        let name: String
+
+        init?(_ raw: JSON) {
+            id = raw.str("id")
+            guard !id.isEmpty else { return nil }
+            name = raw.str("name")
+        }
+    }
+
+    let id: String
+    let label: String
+    let path: String
+    let current: [Device]
+    let available: [Device]
+
+    init?(_ raw: JSON) {
+        id = raw.str("folder_id")
+        path = raw.str("path")
+        guard !id.isEmpty, !path.isEmpty else { return nil }
+        let name = raw.str("label")
+        label = name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name
+        current = (raw["current"] as? [JSON] ?? []).compactMap(Device.init).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        available = (raw["available"] as? [JSON] ?? []).compactMap(Device.init).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
 struct SyncDropView: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var blip: BlipReceiver
@@ -80,8 +109,29 @@ struct SyncDropView: View {
             return
         }
         view = .sync
-        syncDropPaths = selection
-        if snapshot == nil { Task { await refreshSnapshot() } }
+        if selection.count == 1, (try? selection[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            reviewSyncShare(path: selection[0].path, selection: selection)
+        } else {
+            syncDropPaths = selection
+            if snapshot == nil { Task { await refreshSnapshot() } }
+        }
+    }
+
+    func reviewSyncShare(path: String, expectedFolderID: String? = nil, selection: [URL] = []) {
+        guard busy == nil, dialog == nil else { return }
+        syncDropPaths = []
+        perform("Check synced devices", connection: path) {
+            var payload: JSON = ["local_path": path]
+            if let expectedFolderID { payload["expected_folder_id"] = expectedFolderID }
+            let response = try await self.syncthing.call("share.targets", payload: payload)
+            guard self.view == .sync, self.dialog == nil else { return }
+            if let raw = response as? JSON, let folder = ExistingSyncShare(raw) {
+                self.dialog = .shareExisting(folder)
+            } else if !selection.isEmpty, expectedFolderID == nil {
+                self.syncDropPaths = selection
+                if self.snapshot == nil { await self.refreshSnapshot() }
+            }
+        }
     }
 
     func shareDroppedItems(_ paths: [URL], with device: SyncthingDevice, link: String? = nil, owner: String = "") {

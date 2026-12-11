@@ -53,9 +53,8 @@ public sealed partial class MainWindow
         {
             if (diagnosticMode || quitting) return;
             await RefreshBlip(false).ConfigureAwait(false);
-            RefreshParsecBadge();
         }, null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
-        Closed += (_, _) => {blipTimer?.Dispose();blipIncomingWindow?.Stop();HideParsecBadges();};
+        Closed += (_, _) => {blipTimer?.Dispose();blipIncomingWindow?.Stop();};
     }
     private async Task RefreshBlip(bool fullSnapshot = true)
     {
@@ -103,9 +102,10 @@ public sealed partial class MainWindow
                 if (blipSnapshot is { } prior && prior.Status.UserId == freshSnapshot.Status.UserId &&
                     prior.Status.DeviceId == freshSnapshot.Status.DeviceId)
                 {
-                    var known = prior.Transfers.Where(t => t.Direction == "Incoming").ToLookup(t => t.Id);
-                    foreach (var transfer in freshSnapshot.Transfers.Where(t => t.Direction == "Incoming" && t.HasError))
+                    ILookup<string, BlipTransfer>? known = null;
+                    foreach (var transfer in freshSnapshot.Transfers.Where(t => t.Direction == "Incoming" && t.HasError && (!t.HasByteTotal || t.ItemNames.Count == 0)))
                     {
+                        known ??= prior.Transfers.Where(t => t.Direction == "Incoming").ToLookup(t => t.Id);
                         if (known[transfer.Id].FirstOrDefault(t => t.Peer == transfer.Peer) is not { } before) continue;
                         if (!transfer.HasByteTotal) transfer.TotalBytes = before.TotalBytes;
                         if (transfer.ItemNames.Count == 0) transfer.ItemNames = before.ItemNames;
@@ -115,7 +115,7 @@ public sealed partial class MainWindow
                 blipSnapshot=freshSnapshot with {Devices=SenderCatalog.Merge(freshSnapshot.Status,freshSnapshot.Devices,freshSnapshot.Transfers,approved)};
                 var snapshot=blipSnapshot;
                 var notices=blipNotices.Update(snapshot.Status,snapshot.Transfers);
-                if (notices.Count > 0 || blipIncomingWindow != null || inlineBlipCard != null) DispatcherQueue.TryEnqueue(()=>{
+                if (notices.Count > 0 || Volatile.Read(ref incomingBlipTransfer) != null) DispatcherQueue.TryEnqueue(()=>{
                     foreach(var transfer in notices)UpdateIncomingBlip(transfer,true);
                     if(snapshot.Transfers.FirstOrDefault(t=>t.Id==incomingBlipTransfer?.Id) is {} current)UpdateIncomingBlip(current,false);
                 });
@@ -310,17 +310,6 @@ public sealed partial class MainWindow
             if (background.IsChecked == true) _ = RefreshBlip();
         };
         settings.Children.Add(background);
-        var badge = new CheckBox { Content = "Show the myDrive badge during Parsec sessions",
-            IsChecked = Preferences.Current.ParsecShowBadge };
-        badge.Click += (_, _) =>
-        {
-            if (diagnosticMode) return;
-            Preferences.Current.ParsecShowBadge = badge.IsChecked == true;
-            Preferences.Save();
-            if (!Preferences.Current.ParsecShowBadge) HideParsecBadges();
-        };
-        settings.Children.Add(badge);
-
         var senders = QuickButton("Sender permissions…", () => _ = ChooseLinkSenders());
         senders.IsEnabled = blipSnapshot?.Status.Authenticated == true;
         settings.Children.Add(senders);
