@@ -180,6 +180,7 @@ pub(super) fn call(path: &Path, method: &str, body: &[u8]) -> Result<Vec<u8>> {
     socket.write_all(&request).map_err(|_| CONNECTION)?;
     let mut reader = BufReader::new(socket);
     let mut payload = Vec::new();
+    let mut discarded = [0; 8192];
     let mut receiving = None;
     let mut total = 0;
     let deadline = Instant::now() + RESPONSE_TIMEOUT;
@@ -193,32 +194,41 @@ pub(super) fn call(path: &Path, method: &str, body: &[u8]) -> Result<Vec<u8>> {
             return Err("native_response_too_large");
         }
         total += count as usize;
-        let mut data = vec![0; count as usize];
-        for slice in data.chunks_mut(8192) {
+        if flags & 128 == 0 {
+            if stream != 1 {
+                return Err(INVALID);
+            }
+            match (flags & 126) >> 1 {
+                2 => {
+                    if receiving.is_some_and(|id| id != message) {
+                        return Err(INVALID);
+                    }
+                    receiving = Some(message);
+                    let start = payload.len();
+                    payload.resize(start + count as usize, 0);
+                    for slice in payload[start..].chunks_mut(8192) {
+                        if Instant::now() >= deadline {
+                            return Err(CONNECTION);
+                        }
+                        reader.read_exact(slice).map_err(|_| CONNECTION)?;
+                    }
+                    if flags & 1 != 0 {
+                        return Ok(payload);
+                    }
+                    continue;
+                }
+                3 | 5 => return Err("native_request_rejected"),
+                _ => {}
+            }
+        }
+        let mut left = count as usize;
+        while left > 0 {
             if Instant::now() >= deadline {
                 return Err(CONNECTION);
             }
-            reader.read_exact(slice).map_err(|_| CONNECTION)?;
-        }
-        if flags & 128 != 0 {
-            continue;
-        }
-        if stream != 1 {
-            return Err(INVALID);
-        }
-        match (flags & 126) >> 1 {
-            2 => {
-                if receiving.is_some_and(|id| id != message) {
-                    return Err(INVALID);
-                }
-                receiving = Some(message);
-                payload.extend(data);
-                if flags & 1 != 0 {
-                    return Ok(payload);
-                }
-            }
-            3 | 5 => return Err("native_request_rejected"),
-            _ => {}
+            let size = left.min(discarded.len());
+            reader.read_exact(&mut discarded[..size]).map_err(|_| CONNECTION)?;
+            left -= size;
         }
     }
     Err(INVALID)

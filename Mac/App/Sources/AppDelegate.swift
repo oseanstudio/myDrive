@@ -4,6 +4,9 @@ import AppKit
 import Combine
 import Network
 import SwiftUI
+import UserNotifications
+
+private let syncFolderNoticeID = "mydrive.syncthing.folder-offers"
 
 extension Notification.Name {
     static let myDriveShow = Notification.Name("io.mydrive.show")
@@ -11,11 +14,12 @@ extension Notification.Name {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate {
     let appState = AppState()
     private var statusItem: NSStatusItem?
     private lazy var parsecDrop = ParsecDrop(receiver: appState.blip)
     private let popover = NSPopover()
+    private var releasePopoverTask: Task<Void, Never>?
     private var fullWindow: NSWindow?
     private lazy var blipNotice = BlipReceiveNotice(receiver: appState.blip) { [weak self] id in
         guard let self else { return }
@@ -28,6 +32,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var eventMonitors: [Any] = []
     private var outsidePress: (point: NSPoint, button: Int, dragged: Bool)?
+    private var requestingSyncNotificationPermission = false
+    private var visibleFullWindow: NSWindow? {
+        guard let fullWindow, fullWindow.isVisible, !fullWindow.isMiniaturized else { return nil }
+        return fullWindow
+    }
+    private var isReviewingSyncOffers: Bool {
+        (popover.isShown || visibleFullWindow != nil) && appState.view == .sync && appState.dialog == nil
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         appState.blip.connectParsec = { [weak self] peer, edit in
@@ -41,6 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setupStatusItem()
         setupPopover()
         setupNotifications()
+        UNUserNotificationCenter.current().delegate = self
+        appState.onSyncFolderOffersChanged = { [weak self] added in self?.showSyncFolderNotification(for: added) }
         networkMonitor.pathUpdateHandler = { _ in
             Task { @MainActor in SmbMonitor.shared.checkNow("network") }
         }
@@ -50,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appState.updateWindowIsVisible = { [weak self] in
             guard let self else { return true }
             if self.popover.isShown || self.blipNotice.isShown { return true }
-            return self.fullWindow.map { $0.isVisible && !$0.isMiniaturized } ?? false
+            return self.visibleFullWindow != nil
         }
         appState.startup()
 
@@ -99,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         parsecDrop.stop()
+        releasePopoverTask?.cancel()
         blipNotice.dismiss()
         timer?.invalidate()
         networkMonitor.cancel()
@@ -184,10 +199,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return image
     }()
 
-    static func setStatusTooltip(_ button: NSStatusBarButton, attentionCount: Int) {
-        let tooltip = switch attentionCount {
-        case 0: "myDrive"
-        case 1: "myDrive · 1 item needs attention"
+    static func setStatusTooltip(_ button: NSStatusBarButton, attentionCount: Int, folderOffers: Int = 0) {
+        let tooltip = switch (folderOffers, attentionCount) {
+        case (1, _): "myDrive · 1 incoming folder offer"
+        case (let offers, _) where offers > 1: "myDrive · \(offers) incoming folder offers"
+        case (_, 0): "myDrive"
+        case (_, 1): "myDrive · 1 item needs attention"
         default: "myDrive · \(attentionCount) items need attention"
         }
         if button.toolTip != tooltip {
@@ -198,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func updateStatusTooltip() {
         if let button = statusItem?.button {
-            Self.setStatusTooltip(button, attentionCount: appState.attentionCount)
+            Self.setStatusTooltip(button, attentionCount: appState.attentionCount, folderOffers: appState.syncFolderOffers.count)
         }
     }
 
@@ -258,18 +275,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentSize = NSSize(width: PopupMetrics.width, height: PopupMetrics.maxHeight)
         popover.behavior = .applicationDefined
         popover.delegate = self
-        let root = PopupRootView().environmentObject(appState)
-        popover.contentViewController = NSHostingController(rootView: root)
     }
 
     func showPopover(view target: PopupViewKind? = nil, activate: Bool = true) {
         if let target { appState.view = target }
-        guard let button = statusItem?.button else { return }
         adoptBlipNotice()
+        clearSyncFolderNotification()
+        if let window = visibleFullWindow {
+            if activate {
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+            if target == .sync { Task { await appState.refreshSyncFolderOffers() } }
+            return
+        }
+        guard let button = statusItem?.button else { return }
         if popover.isShown { return }
+        releasePopoverTask?.cancel()
+        if popover.contentViewController == nil {
+            let root = PopupRootView().environmentObject(appState)
+            popover.contentViewController = NSHostingController(rootView: root)
+        }
         parsecDrop.rememberFrontWindow()
-        if target == nil, appState.busy == nil, appState.dialog == nil, fullWindow?.isVisible != true {
-            appState.view = .transfers
+        if target == nil, appState.busy == nil, appState.dialog == nil {
+            appState.view = !appState.syncFolderOffers.isEmpty && appState.incomingBlipID == nil ? .sync : .transfers
         }
         // An accessory app is not active by default; without activation the
         // transient popover closes immediately after showing.
@@ -280,7 +309,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appState.popoverVisible = true
         appState.checkForAppUpdate(onOpen: true)
         if appState.view == .connections { SmbMonitor.shared.checkNow("view") }
-        Task { await appState.refreshIfStale() }
+        Task {
+            async let status: Void = appState.refreshIfStale()
+            if appState.view == .sync { await appState.refreshSyncFolderOffers() }
+            await status
+        }
     }
 
     private func adoptBlipNotice() {
@@ -294,6 +327,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appState.popoverVisible = false
         appState.cancelLeftoverReview()
         outsidePress = nil
+        releasePopoverTask?.cancel()
+        releasePopoverTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard let self, !Task.isCancelled, !self.popover.isShown, NSApp.modalWindow == nil else { return }
+            self.popover.contentViewController = nil
+        }
     }
 
     // MARK: - Popover dismissal
@@ -368,6 +407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func openFullWindow() {
         adoptBlipNotice()
+        clearSyncFolderNotification()
+        if popover.isShown { popover.performClose(nil) }
         if fullWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -388,13 +429,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     // MARK: - System notifications
 
+    private func clearSyncFolderNotification() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [syncFolderNoticeID])
+        center.removeDeliveredNotifications(withIdentifiers: [syncFolderNoticeID])
+    }
+
+    private func showSyncFolderNotification(for added: [SyncthingFolderOffer]) {
+        if appState.syncFolderOffers.isEmpty { clearSyncFolderNotification() }
+        guard !added.isEmpty, !isReviewingSyncOffers, !requestingSyncNotificationPermission else { return }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            if settings.authorizationStatus == .notDetermined {
+                guard !requestingSyncNotificationPermission, !isReviewingSyncOffers else { return }
+                requestingSyncNotificationPermission = true
+                defer { requestingSyncNotificationPermission = false }
+                guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+            } else if settings.authorizationStatus != .authorized && settings.authorizationStatus != .provisional {
+                return
+            }
+            guard !isReviewingSyncOffers, !appState.syncFolderOffers.isEmpty else { return }
+            let content = UNMutableNotificationContent()
+            if added.count == 1, let offer = added.first, appState.syncFolderOffers.contains(offer) {
+                content.title = "Syncthing folder offer"
+                content.body = "\(offer.displayName) · \(appState.offeringDeviceName(offer))"
+            } else {
+                content.title = "Incoming Syncthing folders"
+                content.body = "Review folder offers in myDrive."
+            }
+            try? await center.add(UNNotificationRequest(identifier: syncFolderNoticeID, content: content, trigger: nil))
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.notification.request.identifier == syncFolderNoticeID else { return }
+        await MainActor.run { self.showPopover(view: .sync) }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        guard notification.request.identifier == syncFolderNoticeID else { return [] }
+        return await MainActor.run { self.isReviewingSyncOffers ? [] : [.banner, .list] }
+    }
+
     private func setupNotifications() {
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                               object: nil, queue: .main) { [weak self] notification in
+            guard let self, let window = notification.object as? NSWindow, window === self.fullWindow else { return }
+            self.fullWindow = nil
+        }
         NotificationCenter.default.addObserver(forName: .myDriveIncomingBlip, object: nil, queue: .main) { [weak self] notification in
             guard let id = notification.object as? String else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.blipNotice.canShow(id) else { return }
-                let mainVisible = self.popover.isShown ||
-                    self.fullWindow.map { $0.isVisible && !$0.isMiniaturized } == true
+                let mainVisible = self.popover.isShown || self.visibleFullWindow != nil
                 if mainVisible {
                     _ = self.blipNotice.hideForInline()
                     if self.appState.incomingBlipID != id { self.appState.incomingBlipDetails = false }

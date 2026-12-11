@@ -36,6 +36,7 @@ internal sealed class BlipReceivedCard:UserControl {
     private BlipReceivedItem? selected;
     private string key="";
     private int generation;
+    private bool updatingPicker;
     private DateTime lastAttempt;
     public Task LoadedPreview {get;private set;}=Task.CompletedTask;
     public string PreviewKind {get;private set;}="placeholder";
@@ -74,7 +75,12 @@ internal sealed class BlipReceivedCard:UserControl {
         actions.Children.Add(copy);
         open.Click += async (_, _) => await Perform(BlipFileAction.Open);
         copy.Click += async (_, _) => await Perform(BlipFileAction.Copy);
-        picker.SelectionChanged += (_, _) => { selected = picker.SelectedItem as BlipReceivedItem; LoadedPreview = LoadPreview(); };
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (updatingPicker) return;
+            selected = picker.SelectedItem as BlipReceivedItem;
+            LoadedPreview = LoadPreview();
+        };
         Content = frame;
     }
 
@@ -110,10 +116,29 @@ internal sealed class BlipReceivedCard:UserControl {
         if(key==next){if(PreviewKind=="missing"&&DateTime.UtcNow-lastAttempt>TimeSpan.FromSeconds(5))LoadedPreview=LoadPreview();return;}key=next;
         StyleCard(value.ConfirmedComplete);
         var entries=value.Direction=="Incoming"&&value.ConfirmedComplete?value.ReceivedItems.Take(256).OrderBy(i=>i.Name,StringComparer.CurrentCultureIgnoreCase).ToList():new();
-        string? previous=selected?.Path;picker.ItemsSource=entries;picker.Visibility=entries.Count>1?Visibility.Visible:Visibility.Collapsed;
-        picker.SelectedItem=entries.FirstOrDefault(i=>i.Path==previous)??entries.FirstOrDefault();selected=picker.SelectedItem as BlipReceivedItem;
+        string? previous=selected?.Path;
+        updatingPicker = true;
+        picker.ItemsSource = entries;
+        picker.Visibility = entries.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        picker.SelectedItem = entries.FirstOrDefault(i => i.Path == previous) ?? entries.FirstOrDefault();
+        selected = picker.SelectedItem as BlipReceivedItem;
+        updatingPicker = false;
         name.Text=selected?.Name??value.ItemLabel;name.Visibility=entries.Count>1?Visibility.Collapsed:Visibility.Visible;
         LoadedPreview=LoadPreview();
+    }
+
+    public void ReleasePreview()
+    {
+        generation++;
+        key = "";
+        image.Source = null;
+        previewText.Text = "";
+        updatingPicker = true;
+        picker.ItemsSource = null;
+        updatingPicker = false;
+        selected = null;
+        open.Flyout = null;
+        LoadedPreview = Task.CompletedTask;
     }
     private void SetPreviewHeight(double height)
     {
@@ -175,6 +200,8 @@ internal sealed class BlipReceivedCard:UserControl {
                 if (thumbnail != null)
                 {
                     var bitmap = new BitmapImage();
+                    if (thumbnail.OriginalWidth >= thumbnail.OriginalHeight) bitmap.DecodePixelWidth = 512;
+                    else bitmap.DecodePixelHeight = 512;
                     await bitmap.SetSourceAsync(thumbnail);
                     if (current != generation) return;
                     image.Source = bitmap;

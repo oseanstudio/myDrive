@@ -116,6 +116,18 @@ async function waitContent(file, content, seconds = 35) {
     assert.fail("The expected synced copy did not arrive: " + path.basename(file));
 }
 
+async function waitOffer(connection, folder, sender) {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+        const pending = await request(connection, "pending_folders", {});
+        assert.equal(pending.ok, true, pending.error);
+        const offer = pending.data.find(item => item.folder_id === folder && item.device_id === sender);
+        if (offer) return offer;
+        await delay(200);
+    }
+    assert.fail("The receiving Syncthing device did not report the expected folder offer.");
+}
+
 async function selectedShare(connection, binary, identity) {
     const secondPath = path.join(root, "recipient-profile");
     await mkdir(secondPath);
@@ -161,9 +173,21 @@ async function selectedShare(connection, binary, identity) {
     assert.equal(saved.type, "sendreceive");
     assert.equal(saved.paused, false);
     assert.ok(saved.devices.some(device => device.deviceID === remote));
-    const receive = await api(second, "config/defaults/folder");
-    await api(second, "config/folders", change("POST", { ...receive, id, path: destination,
-        rescanIntervalS: 1, fsWatcherDelayS: 1, devices: [{ deviceID: remote }, { deviceID: identity }] }));
+    const offer = await waitOffer(second, id, identity);
+    assert.equal(offer.encrypted, false);
+    const incorrectSender = await request(second, "accept_folder", {
+        folder_id: id, device_id: remote, local_path: destination, two_way: true,
+    });
+    assert.equal(incorrectSender.ok, false);
+    await assert.rejects(access(path.join(destination, explicit)), { code: "ENOENT" });
+    const accepted = await request(second, "accept_folder", {
+        folder_id: id, device_id: identity, local_path: destination, two_way: true,
+    });
+    assert.equal(accepted.ok, true, accepted.error);
+    const repeated = await request(second, "accept_folder", {
+        folder_id: id, device_id: identity, local_path: destination, two_way: true,
+    });
+    assert.equal(repeated.ok, false, "replayed acceptance cannot overwrite the configured folder");
     await waitContent(path.join(destination, explicit), "original");
     await waitContent(path.join(destination, "project", "notes.txt"), "folder contents");
     await assert.rejects(access(path.join(destination, "private.txt")), { code: "ENOENT" });
@@ -172,9 +196,24 @@ async function selectedShare(connection, binary, identity) {
     const widened = await request(connection, "share.drop.preview", { local_paths: [source], device_id: remote });
     assert.equal(widened.ok, false);
     assert.match(widened.error, /selected items only/);
+
+    const whole = path.join(root, "whole-folder");
+    const chosen = path.join(root, "chosen-destination");
+    await mkdir(whole);
+    await mkdir(chosen);
+    await writeFile(path.join(whole, "notes.txt"), "whole folder contents");
+    const offered = await request(connection, "share", { local_path: whole, device_id: remote });
+    assert.equal(offered.ok, true, offered.error);
+    const wholeID = offered.data.folder_id;
+    await waitOffer(second, wholeID, identity);
+    const added = await request(second, "accept_folder", { folder_id: wholeID, device_id: identity, local_path: chosen });
+    assert.equal(added.ok, true, added.error);
+    assert.equal((await api(second, "config/folders/" + wholeID)).type, "receiveonly");
+    await waitContent(path.join(chosen, "notes.txt"), "whole folder contents");
+
     await api(second, "system/shutdown", { method: "POST" });
     await exited(other);
-    console.log("Syncthing applied a mixed file and folder selection, kept its sibling private, and synced a recipient edit back.");
+    console.log("Incoming Syncthing offers synced to the chosen paths with receive-only and two-way modes.");
 }
 
 try {

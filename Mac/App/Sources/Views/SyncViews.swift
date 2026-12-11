@@ -8,6 +8,14 @@ struct SyncView: View {
     var body: some View {
         LazyVStack(spacing: 4) {
             statusHeader
+            if !app.syncFolderOffers.isEmpty {
+                incomingFolders
+            }
+            if let failure = app.syncFolderOfferError, app.snapshotError == nil {
+                Text("Couldn’t check for incoming folders.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).help(failure)
+            }
             if let error = app.snapshot?.scheduledPauseError {
                 Text(error).font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -23,8 +31,6 @@ struct SyncView: View {
                         Text("No synced folders yet.")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
-                        Button("Sync your first folder…") { app.dialog = .share }
-                            .font(.system(size: 12))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
@@ -42,6 +48,37 @@ struct SyncView: View {
                 .padding(.vertical, 12)
             }
         }
+    }
+
+    private var incomingFolders: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Incoming folders").font(.system(size: 12, weight: .semibold))
+            ForEach(app.syncFolderOffers) { offer in
+                HStack(spacing: 6) {
+                    Image(systemName: "folder.badge.plus").foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(offer.displayName).font(.system(size: 12, weight: .medium))
+                            .lineLimit(1).truncationMode(.middle).help(offer.displayName)
+                        Text("From " + app.offeringDeviceName(offer))
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 2)
+                    if app.canAcceptFolderOffer(offer) {
+                        Button("Review…") { app.dialog = .acceptFolder(offer) }
+                            .accessibilityLabel("Review " + offer.displayName)
+                    } else {
+                        Button("Open Syncthing", action: app.openSyncthingWeb)
+                            .help(offer.encrypted ? "Configure the encrypted share in Syncthing."
+                                  : "Add this sender to the existing folder in Syncthing.")
+                    }
+                }
+                .controlSize(.small)
+                .disabled(app.busy != nil)
+            }
+        }
+        .padding(6)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func sortedFolders(_ snapshot: Snapshot) -> [SyncthingFolder] {
@@ -118,10 +155,17 @@ struct SyncView: View {
                 .disabled(app.busy != nil)
                 .accessibilityLabel("Refresh sync status")
             }
-            Text(app.statusDetail)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(app.statusDetail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help(app.statusDetail)
+                Spacer(minLength: 0)
+                Button("Sync new folder…") { app.dialog = .share }
+                    .controlSize(.small)
+                    .disabled(app.busy != nil)
+            }
         }
     }
 }

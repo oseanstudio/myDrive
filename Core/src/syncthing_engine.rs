@@ -573,6 +573,13 @@ impl Owner {
             .env_remove("STGUIAPIKEY")
             .env_remove("STMONITORED")
             .current_dir(data);
+        // Tune only the worker we start. An externally managed engine keeps its settings.
+        if env::var_os("GOGC").is_none() {
+            command.env("GOGC", "65");
+        }
+        if env::var_os("GOMEMLIMIT").is_none() {
+            command.env("GOMEMLIMIT", "256MiB");
+        }
         #[cfg(windows)]
         command.arg("--no-console");
         #[cfg(unix)]

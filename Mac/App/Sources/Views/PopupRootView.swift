@@ -41,6 +41,13 @@ struct PopupRootView: View {
                                 app.incomingBlipDetails = false
                             }, onActionError: { app.blip.problem = $0 },
                             showingDetails: app.incomingBlipDetails && app.view == .transfers)
+                        } else if app.view.tab != .sync, !app.syncFolderOffers.isEmpty {
+                            let count = app.syncFolderOffers.count
+                            Button { app.view = .sync } label: {
+                                Label(count == 1 ? "Incoming Syncthing folder" : "\(count) incoming Syncthing folders",
+                                      systemImage: "folder.badge.plus")
+                            }
+                            .controlSize(.small).disabled(app.busy != nil)
                         }
                         content
                     }
@@ -105,10 +112,17 @@ struct PopupRootView: View {
                     .frame(height: 27)
                     .background(selected ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(Rectangle())
+                    .overlay(alignment: .topTrailing) {
+                        if kind == .sync && !app.syncFolderOffers.isEmpty {
+                            Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                                .offset(x: -2, y: 2).accessibilityHidden(true)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
                 .help(kind.label)
-                .accessibilityLabel(kind.label)
+                .accessibilityLabel(kind == .sync && !app.syncFolderOffers.isEmpty
+                    ? "\(kind.label), \(app.syncFolderOffers.count) folder offers" : kind.label)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .modifier(SyncTabDrop(active: kind == .sync, hover: $hoveringSyncTab, app: app))
             }

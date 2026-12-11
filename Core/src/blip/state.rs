@@ -623,7 +623,10 @@ impl LocalPaths {
         if incoming && completed {
             for item in metadata.messages(2) {
                 let item = item?;
-                locations.insert(item.text(1), item.text(2));
+                let path = item.text(1);
+                if root_item(path) {
+                    locations.insert(path, item.text(2));
+                }
             }
         }
         let mut out = Contents::default();
@@ -638,9 +641,7 @@ impl LocalPaths {
             let size = i64::try_from(kind.message(1)?.number(1)).unwrap_or_default();
             out.total = out.total.saturating_add(size);
             item_count += 1;
-            let root =
-                !path.contains(['/', '\\']) && !matches!(path, "." | "..") && safe_text(path, 512);
-            if !root {
+            if !root_item(path) {
                 continue;
             }
             if out.names.len() < 3 {
@@ -667,6 +668,10 @@ impl LocalPaths {
             incoming && !dismissed && (1..=16).contains(&item_count) && item_count == link_count;
         Ok(out)
     }
+}
+
+fn root_item(path: &str) -> bool {
+    !path.contains(['/', '\\']) && !matches!(path, "." | "..") && safe_text(path, 512)
 }
 
 fn join_relative(root: &Path, suffix: &str) -> Option<PathBuf> {

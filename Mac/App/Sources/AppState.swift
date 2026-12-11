@@ -83,6 +83,7 @@ struct VersionGroup: Identifiable {
 
 enum DialogKind: Identifiable {
     case share
+    case acceptFolder(SyncthingFolderOffer)
     case devices
     case pending(String, String)      // folderId, label
     case errors(String, String)
@@ -96,6 +97,7 @@ enum DialogKind: Identifiable {
     var id: String {
         switch self {
         case .share: return "share"
+        case .acceptFolder(let offer): return "accept-folder-" + offer.id
         case .devices: return "devices"
         case .pending: return "pending"
         case .errors: return "errors"
@@ -154,6 +156,9 @@ final class AppState: ObservableObject {
     @Published var errorItems: [IssueItem] = []
     @Published var versionRows: [VersionGroup] = []
     @Published var folderErrors: [String: [IssueItem]] = [:]
+    @Published private(set) var syncFolderOffers: [SyncthingFolderOffer] = []
+    @Published private(set) var syncFolderOfferError: String?
+    var onSyncFolderOffersChanged: (([SyncthingFolderOffer]) -> Void)?
     @Published var incomingFixRequests: [IncomingFixRequest] = []
     @Published var popoverVisible = false
     @Published var incomingBlipID: String?
@@ -182,6 +187,8 @@ final class AppState: ObservableObject {
     var hasPreparedUpdate: Bool { preparedUpdatePath != nil }
     private var snapshotTask: Task<Void, Never>?
     private var eventsTask: Task<Void, Never>?
+    private var syncFolderOffersTask: Task<Void, Never>?
+    private var syncFolderOffersRefreshPending = false
     private var snapshotRefreshPending = false
 
     // MARK: - Lifecycle
@@ -209,7 +216,8 @@ final class AppState: ObservableObject {
             SmbMonitor.shared.checkNow()
             async let snapshotTask: Void = refreshSnapshot(afterChange: false)
             async let eventsTask: Void = pollEvents()
-            _ = await (snapshotTask, eventsTask)
+            async let offersTask: Void = refreshSyncFolderOffers()
+            _ = await (snapshotTask, eventsTask, offersTask)
         }
     }
 
@@ -244,7 +252,7 @@ final class AppState: ObservableObject {
     // MARK: - Derived status
 
     var attentionCount: Int {
-        attention.filter { $0.severity != .info }.count
+        attention.filter { $0.severity != .info }.count + syncFolderOffers.count
     }
 
     var statusTint: StatusTint {
@@ -312,7 +320,11 @@ final class AppState: ObservableObject {
         if !manualUpdateRequested || idleForUpdate {
             installAppUpdate(automatic: !manualUpdateRequested)
         }
-        Task { await refreshIfStale() }
+        Task {
+            async let status: Void = refreshIfStale()
+            async let offers: Void = refreshSyncFolderOffers()
+            _ = await (status, offers)
+        }
     }
 
     func fetchAppUpdate() {
@@ -556,6 +568,7 @@ final class AppState: ObservableObject {
         blip.stop()
         syncthing.stop()
         snapshotTask?.cancel(); eventsTask?.cancel(); busy?.task.cancel()
+        syncFolderOffersTask?.cancel()
         log.flush()
     }
 
@@ -978,6 +991,73 @@ final class AppState: ObservableObject {
             }
             self.settingsPref = PrefStore.shared.preferences
             await self.refreshSnapshot()
+        }
+    }
+
+    func refreshSyncFolderOffers(afterChange: Bool = false) async {
+        if let syncFolderOffersTask {
+            if afterChange { syncFolderOffersRefreshPending = true }
+            await syncFolderOffersTask.value
+            return
+        }
+        let task = Task { [self] in
+            defer { syncFolderOffersTask = nil }
+            repeat {
+                syncFolderOffersRefreshPending = false
+                do {
+                    let raw = try await syncthing.call("pending_folders", timeout: 12)
+                    guard let rows = raw as? [JSON] else { throw CoreError(message: "Unreadable folder offers.") }
+                    syncFolderOfferError = nil
+                    updateSyncFolderOffers(rows.compactMap(SyncthingFolderOffer.init(from:)))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    syncFolderOfferError = Self.errorText(error)
+                }
+            } while syncFolderOffersRefreshPending && !Task.isCancelled
+        }
+        syncFolderOffersTask = task
+        await task.value
+    }
+
+    func updateSyncFolderOffers(_ offers: [SyncthingFolderOffer]) {
+        let ordered = offers.sorted {
+            let order = $0.displayName.localizedStandardCompare($1.displayName)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+        guard ordered != syncFolderOffers else { return }
+        let previousIDs = Set(syncFolderOffers.map(\.id))
+        syncFolderOffers = ordered
+        onSyncFolderOffersChanged?(ordered.filter { !previousIDs.contains($0.id) })
+    }
+
+    func offeringDeviceName(_ offer: SyncthingFolderOffer) -> String {
+        snapshot?.devices.first { $0.deviceID == offer.deviceID }?.displayName ?? String(offer.deviceID.prefix(7))
+    }
+
+    func canAcceptFolderOffer(_ offer: SyncthingFolderOffer) -> Bool {
+        !offer.encrypted && snapshot?.folders.contains(where: { $0.id == offer.folderID }) != true
+    }
+
+    func acceptFolderOffer(_ offer: SyncthingFolderOffer, path: String, twoWay: Bool) {
+        guard busy == nil, syncFolderOffers.contains(offer), canAcceptFolderOffer(offer) else { return }
+        perform("Accepting \(offer.displayName)…", connection: offeringDeviceName(offer)) {
+            do {
+                _ = try await self.syncthing.call("accept_folder", payload: [
+                    "folder_id": offer.folderID, "device_id": offer.deviceID, "local_path": path, "two_way": twoWay
+                ], timeout: 45)
+                self.updateSyncFolderOffers(self.syncFolderOffers.filter { $0.folderID != offer.folderID })
+                self.dialog = nil
+                self.showBanner(.info, "Folder added", "")
+            } catch {
+                async let snapshot: Void = self.refreshSnapshot()
+                async let offers: Void = self.refreshSyncFolderOffers(afterChange: true)
+                _ = await (snapshot, offers)
+                throw error
+            }
+            async let snapshot: Void = self.refreshSnapshot()
+            async let offers: Void = self.refreshSyncFolderOffers(afterChange: true)
+            _ = await (snapshot, offers)
         }
     }
 

@@ -68,6 +68,8 @@ class MyDrive(Gtk.Application):
         self.sync_issue_folder = None
         self.sync_rescanning = False
         self.last_sync_refresh = float("-inf")
+        self.last_offer_refresh = float("-inf")
+        self.sync_offers = []
         self.stopping = False
         self.show_update_result = False
         self.checking_for_update = False
@@ -86,7 +88,7 @@ class MyDrive(Gtk.Application):
         if self.window:
             was_visible = self.window.get_visible()
             if not was_visible and not self.file_picker_depth:
-                self.stack.set_visible_child_name("Send")
+                self.stack.set_visible_child_name("Sync" if self.sync_offers else "Send")
             self.window.present()
             if was_visible:
                 self.check_for_updates()
@@ -187,6 +189,8 @@ class MyDrive(Gtk.Application):
             if title in tab_buttons:
                 tab_buttons[title].set_active(True)
             if title == "Sync" and not self.fixture:
+                if not self.browse and not self.sync_attention and self.sync_issue_folder is None:
+                    self.render_sync()
                 self.refresh_background_sync(force=True)
             if title == "SMB Drives" and not self.fixture:
                 self.storage_view.check_now("view")
@@ -197,6 +201,9 @@ class MyDrive(Gtk.Application):
             if title == "Cloud Drives" and not self.fixture:
                 self.cloud_view.refresh()
         self.stack.connect("notify::visible-child-name", show_view)
+        open_offers = Gio.SimpleAction.new("sync-offers", None)
+        open_offers.connect("activate", lambda *_: self.open_sync_offers())
+        self.add_action(open_offers)
         self.storage_view = StorageView(self, self.pages["SMB Drives"])
         self.cloud_view = CloudView(self, self.pages["Cloud Drives"])
         if not self.fixture:
@@ -238,7 +245,7 @@ class MyDrive(Gtk.Application):
         self.tray = Tray(self.window, ROOT / f"{APP_ID}.png")
         self.window.connect("notify::visible", lambda window, _: self.check_for_updates()
                             if window.get_visible() else None)
-        self.window.connect("notify::visible", lambda window, _: self.refresh_background_sync(force=True)
+        self.window.connect("notify::visible", lambda window, _: show_view(self.stack)
                             if window.get_visible() and self.stack.get_visible_child_name() == "Sync" else None)
         self.refresh_sync()
         self.storage_view.load()
@@ -277,7 +284,10 @@ class MyDrive(Gtk.Application):
         Gtk.Application.do_shutdown(self)
 
     def tick_sync(self):
-        self.refresh_background_sync()
+        if not self.pending["sync"] and monotonic() - self.last_offer_refresh >= 16:
+            self.refresh_sync_offers()
+        else:
+            self.refresh_background_sync()
         self.cloud_view.tick()
         return not self.stopping
 
@@ -786,19 +796,107 @@ class MyDrive(Gtk.Application):
             return not self.browse and not self.sync_attention and self.sync_issue_folder is None
         def updated(snapshot):
             self.snapshot = snapshot
-            if showing_folders():
+            if showing_folders() and self.main_window_visible() and self.stack.get_visible_child_name() == "Sync":
                 self.render_sync()
         def failed(message):
-            if showing_folders():
+            if showing_folders() and self.main_window_visible() and self.stack.get_visible_child_name() == "Sync":
                 self.render_sync(error=message)
         self.work("sync", "Refresh Syncthing", lambda: self.sync.request("snapshot"), updated,
                   quiet=quiet, on_error=failed)
+
+    @staticmethod
+    def sync_offer_key(offer):
+        return offer["folder_id"], offer["device_id"]
+
+    def sync_offer_sender(self, offer):
+        device = next((item for item in self.snapshot.get("devices", []) if item["deviceID"] == offer["device_id"]), {})
+        return device.get("name") or offer["device_id"][:7]
+
+    def refresh_sync_offers(self):
+        self.last_offer_refresh = monotonic()
+
+        def updated(offers):
+            offers = sorted(offers, key=lambda offer: (offer["label"].casefold(), self.sync_offer_key(offer)))
+            if offers == self.sync_offers:
+                return
+            previous = {self.sync_offer_key(offer) for offer in self.sync_offers}
+            added = [offer for offer in offers if self.sync_offer_key(offer) not in previous]
+            self.sync_offers = offers
+            visible = self.main_window_visible() and self.stack.get_visible_child_name() == "Sync"
+            if not offers:
+                self.withdraw_notification("sync-offers")
+            elif added and (not visible or self.browse or self.sync_attention or self.sync_issue_folder is not None):
+                note = Gio.Notification.new("Incoming sync folder" if len(added) == 1 else "Incoming sync folders")
+                if len(added) == 1:
+                    offer = added[0]
+                    note.set_body(f'{offer["label"] or offer["folder_id"]} · {self.sync_offer_sender(offer)}')
+                else:
+                    note.set_body(f"{len(added)} folders ready to review")
+                note.set_default_action("app.sync-offers")
+                self.send_notification("sync-offers", note)
+            if visible and not self.browse and not self.sync_attention and self.sync_issue_folder is None:
+                self.render_sync()
+
+        self.work("sync", "Check incoming folders", lambda: self.sync.request("pending_folders"), updated, quiet=True)
+
+    def open_sync_offers(self):
+        self.browse = None
+        self.sync_attention = False
+        self.sync_issue_folder = None
+        self.activate()
+        self.stack.set_visible_child_name("Sync")
+        self.withdraw_notification("sync-offers")
+        self.render_sync()
+
+    def review_sync_offer(self, offer):
+        folder = offer["label"] or offer["folder_id"]
+        description = Gtk.Label(label=f'{folder} · From {self.sync_offer_sender(offer)}', xalign=0, wrap=True,
+                                max_width_chars=36)
+        two_way = Gtk.CheckButton(label="Sync changes both ways")
+
+        def choose():
+            def accept(paths):
+                if offer not in self.sync_offers:
+                    self.open_sync_offers()
+                    self.announce("This folder offer changed. Review the current offers again.")
+                    return
+
+                def completed(_):
+                    self.sync_offers = [pending for pending in self.sync_offers if pending["folder_id"] != offer["folder_id"]]
+                    if not self.sync_offers:
+                        self.withdraw_notification("sync-offers")
+                    self.refresh_sync(quiet=True)
+
+                sync_both_ways = two_way.get_active()
+                self.work("sync", "Accept folder",
+                          lambda: self.sync.request("accept_folder", folder_id=offer["folder_id"],
+                                                    device_id=offer["device_id"], local_path=paths[0],
+                                                    two_way=sync_both_ways),
+                          completed, on_error=lambda _: self.open_sync_offers())
+
+            self.files("Choose where to sync this folder", Gtk.FileChooserAction.SELECT_FOLDER, accept)
+
+        configured = any(item["id"] == offer["folder_id"] for item in self.snapshot.get("folders", []))
+        if offer.get("encrypted") or configured:
+            def connection():
+                if self.sync.connection is None:
+                    self.sync.ensure()
+                return self.sync.connection
+
+            self.dialog("Incoming folder", "Open Syncthing", [description],
+                        lambda: self.work("sync", "Open Syncthing", connection,
+                                          lambda connection: self.open_uri(connection["endpoint"])))
+        else:
+            self.dialog("Incoming folder", "Choose folder…", [description, two_way], choose)
 
     def render_sync(self, error=None):
         page = self.pages["Sync"]
         clear(page)
         version = self.snapshot.get("version", "")
         page.append(row("Syncthing", version, button("Refresh", self.refresh_sync)))
+        for offer in self.sync_offers:
+            page.append(row(offer["label"] or offer["folder_id"], "From " + self.sync_offer_sender(offer),
+                            button("Review…", lambda offer=offer: self.review_sync_offer(offer))))
         if warning := error or self.snapshot.get("scheduled_pause_error"):
             page.append(Gtk.Label(label=warning, xalign=0, wrap=True, max_width_chars=42))
         folders = self.snapshot.get("folders", [])
@@ -1340,6 +1438,12 @@ class MyDrive(Gtk.Application):
                 return {"errors": [issue]}
 
         self.sync = FixtureSync()
+        self.sync_offers = [{"folder_id": "offered", "device_id": "device", "label": "Incoming studio folder"}]
+        self.render_sync()
+        offer_row = self.pages["Sync"].get_first_child().get_next_sibling()
+        assert offer_row.get_last_child().get_label() == "Review…"
+        assert self.sync_offer_sender(self.sync_offers[0]) == "Studio laptop"
+        self.sync_offers = []
         self.render_sync()
         sync_page = self.pages["Sync"]
         warning = sync_page.get_first_child().get_next_sibling()

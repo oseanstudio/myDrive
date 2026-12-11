@@ -56,6 +56,17 @@ the popup; right-click for a menu with views and Quit.
 - **Settings** holds connection settings, SMB options, start-at-login,
   appearance and Quit. Setup forms stay in dialogs.
 
+## Folder offers
+
+Use **+ → Sync a folder…** to share a local folder. Offers from other
+devices appear under **Incoming folders**. Choose **Review…**, then select a
+destination. Incoming folders receive changes by default. Turn on **Sync changes
+both ways** to share your edits back. Use Syncthing to review encrypted offers
+or add a sender to an already configured folder.
+
+macOS can notify you when you are away from the Syncthing tab.
+The Syncthing tab and menu bar also mark pending offers.
+
 ## Errors and fixes
 
 Attention cards say what is wrong, not just that something failed. The error

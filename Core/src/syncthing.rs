@@ -2,7 +2,7 @@
 use reqwest::{blocking::Client, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{fs, io::Read, path::Path, time::Duration};
+use std::{fs, io::{BufRead, BufReader, Read}, path::Path, time::Duration};
 use url::Url;
 
 mod schedule;
@@ -127,14 +127,18 @@ impl Api {
                 ),
             });
         }
-        let text = response
-            .text()
-            .map_err(|_| "Cannot read Syncthing's response.")?;
-        if text.trim().is_empty() {
-            Ok(Value::Null)
-        } else {
-            serde_json::from_str(&text)
-                .map_err(|_| "Syncthing returned an unexpected response format.".into())
+        let mut body = BufReader::new(response);
+        loop {
+            let bytes = body.fill_buf().map_err(|_| "Cannot read Syncthing's response.")?;
+            if bytes.is_empty() {
+                return Ok(Value::Null);
+            }
+            if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) {
+                return serde_json::from_reader(body)
+                    .map_err(|_| "Syncthing returned an unexpected response format.".into());
+            }
+            let consumed = bytes.len();
+            body.consume(consumed);
         }
     }
     fn get(&self, segments: &[&str], query: &[(&str, &str)]) -> Result<Value, String> {
@@ -208,6 +212,92 @@ impl Api {
             });
         }
         Ok(Value::Object(report))
+    }
+
+    fn pending_folder_offers(&self) -> Result<Vec<Value>, String> {
+        let result = self.get(&["rest", "cluster", "pending", "folders"], &[])?;
+        let mut offers = Vec::new();
+        if result.is_null() {
+            return Ok(offers);
+        }
+        let folders = result.as_object().ok_or("Invalid pending folder response.")?;
+        for (id, folder) in folders {
+            let Some(senders) = folder.get("offeredBy").or_else(|| folder.get("OfferedBy"))
+                .and_then(Value::as_object) else { continue };
+            for (device, offer) in senders {
+                if id.is_empty() || device.is_empty() || !offer.is_object() {
+                    continue;
+                }
+                let label = offer.get("label").or_else(|| offer.get("Label"))
+                    .and_then(Value::as_str).unwrap_or("");
+                let encrypted = ["receiveEncrypted", "ReceiveEncrypted", "remoteEncrypted", "RemoteEncrypted"]
+                    .iter().any(|field| offer[*field] == true || offer[*field] == "true");
+                offers.push(json!({"folder_id": id, "device_id": device,
+                    "label": label.chars().filter(|c| !c.is_control()).take(160).collect::<String>(),
+                    "encrypted": encrypted}));
+            }
+        }
+        Ok(offers)
+    }
+
+    fn accept_folder_offer(&self, data: &Value, data_dir: &Path) -> Result<Value, String> {
+        let id = data["folder_id"].as_str().filter(|id| !id.is_empty())
+            .ok_or("Choose an incoming folder.")?;
+        let sender = data["device_id"].as_str().filter(|id| !id.is_empty())
+            .ok_or("Choose the offering device.")?;
+        let path = data["local_path"].as_str().ok_or("Choose where to save the folder.")?;
+        let root = Path::new(path).canonicalize()
+            .map_err(|_| "The selected folder does not exist or cannot be opened.")?;
+        if !root.is_dir() || root.parent().is_none() {
+            return Err("Choose a specific local folder.".into());
+        }
+        let _lock = lock_shares(data_dir)?;
+        let system = self.get(&["rest", "system", "status"], &[])?;
+        let local = system["myID"].as_str().filter(|id| !id.is_empty() && *id != sender)
+            .ok_or("Cannot verify the local and offering devices.")?;
+        let devices = self.get(&["rest", "config", "devices"], &[])?;
+        let device = devices.as_array()
+            .and_then(|all| all.iter().find(|device| device["deviceID"] == sender))
+            .ok_or("The offering device is no longer configured in Syncthing.")?;
+        let folders = self.get(&["rest", "config", "folders"], &[])?;
+        let (existing, _) = plan_share(&root, &folders, local, sender)?;
+        if existing.is_some() || folders.as_array().is_some_and(|all| all.iter().any(|folder| folder["id"] == id)) {
+            return Err("A sync folder already uses this location or folder ID. Manage it in Syncthing.".into());
+        }
+        let mut folder = self.get(&["rest", "config", "defaults", "folder"], &[])?;
+        if !folder.is_object() {
+            return Err("Invalid Syncthing folder defaults.".into());
+        }
+        let offer = self.pending_folder_offers()?.into_iter()
+            .find(|offer| offer["folder_id"] == id && offer["device_id"] == sender)
+            .ok_or("This folder offer is no longer available. Refresh Syncthing.")?;
+        if offer["encrypted"] == true || device["untrusted"] == true {
+            return Err("Open Syncthing to accept this encrypted folder.".into());
+        }
+        if self.get(&["rest", "config", "folders"], &[])? != folders {
+            return Err("Sync folders changed. Review the offer again.".into());
+        }
+        let path = friendly_path(&root);
+        let label = offer["label"].as_str().filter(|label| !label.trim().is_empty()).unwrap_or(id);
+        folder["id"] = json!(id);
+        folder["label"] = json!(label);
+        folder["path"] = json!(path);
+        folder["type"] = json!(if data["two_way"] == true { "sendreceive" } else { "receiveonly" });
+        folder["devices"] = json!([{"deviceID": local}, {"deviceID": sender}]);
+        folder["paused"] = json!(false);
+        // A configuration save may have reached Syncthing even if its response was interrupted.
+        // Verify before reporting a failure, and never replay the write.
+        let save_error = self.call("POST", &["rest", "config", "folders"], &[], Some(&folder)).err();
+        let saved = self.folder(id).map_err(|error| save_error.clone().unwrap_or(error))?;
+        let saved_path = saved["path"].as_str().and_then(|path| configured_share_path(path).ok());
+        if saved_path.as_deref() != Some(root.as_path())
+            || saved["type"] != folder["type"]
+            || !saved["devices"].as_array().is_some_and(|devices|
+                devices.iter().any(|device| device["deviceID"] == sender)) {
+            return Err(save_error.unwrap_or_else(||
+                "Syncthing did not confirm the folder and sender. Check the sync list before retrying.".into()));
+        }
+        Ok(json!({"folder_id": id, "path": path, "label": label}))
     }
 
     fn snapshot_with_schedule(&self, data_dir: &Path) -> Result<Value, String> {
@@ -531,6 +621,8 @@ impl Api {
                 self.share(data, matches!(action, "share" | "share.drop"), data_dir, drop.as_ref())
             }
             "snapshot" => self.snapshot_with_schedule(data_dir),
+            "pending_folders" => Ok(json!(self.pending_folder_offers()?)),
+            "accept_folder" => self.accept_folder_offer(data, data_dir),
             "device_progress" => self.device_progress(id),
             "attention" => self.folder_attention(data),
             "relocate" => self.relocate(id, data),
@@ -902,15 +994,7 @@ impl Api {
             return Err("Choose a specific folder instead of an entire disk.".into());
         }
         let backups = data_dir.join("syncthing-backups");
-        let _share_lock = if apply {
-            fs::create_dir_all(&backups).map_err(|error| error.to_string())?;
-            let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
-                .open(backups.join("share.lock")).map_err(|error| error.to_string())?;
-            lock.try_lock().map_err(|_| "Another myDrive share is being prepared. Try again.")?;
-            Some(lock)
-        } else {
-            None
-        };
+        let _share_lock = if apply { Some(lock_shares(data_dir)?) } else { None };
         let target = data["device_id"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -1083,6 +1167,15 @@ impl Api {
         )?;
         Ok(result)
     }
+}
+
+fn lock_shares(data_dir: &Path) -> Result<fs::File, String> {
+    let backups = data_dir.join("syncthing-backups");
+    fs::create_dir_all(&backups).map_err(|error| error.to_string())?;
+    let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(backups.join("share.lock")).map_err(|error| error.to_string())?;
+    lock.try_lock().map_err(|_| "Another myDrive share is being prepared. Try again.")?;
+    Ok(lock)
 }
 
 const SELECTED_SHARE: &str = "// myDrive selected share v1";

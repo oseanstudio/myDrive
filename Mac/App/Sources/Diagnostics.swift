@@ -34,6 +34,30 @@ enum Diagnostics {
                       studioFixes.contains(.relocate("studio-folder")) else {
                     throw BlipReceiverError.message("Folder repairs did not prioritize the action for the reported error.")
                 }
+                let incoming = AppState()
+                incoming.view = .sync
+                incoming.snapshot = fixtureSnapshot(folderCount: 3)
+                guard let plain = SyncthingFolderOffer(from: ["folder_id": "studio-offer", "device_id": "DEV1",
+                    "label": "A long incoming studio folder name for overflow checking"]),
+                    let encrypted = SyncthingFolderOffer(from: ["folder_id": "vault-offer", "device_id": "DEV1",
+                        "label": "Encrypted folder", "encrypted": true]) else {
+                    throw BlipReceiverError.message("The pending folder fixture was invalid.")
+                }
+                var announced: [String] = []
+                incoming.onSyncFolderOffersChanged = { announced += $0.map(\.id) }
+                incoming.updateSyncFolderOffers([plain, encrypted])
+                incoming.updateSyncFolderOffers([encrypted, plain])
+                guard Set(announced) == Set([plain.id, encrypted.id]), announced.count == 2,
+                      incoming.attentionCount == 2, incoming.canAcceptFolderOffer(plain),
+                      !incoming.canAcceptFolderOffer(encrypted) else {
+                    throw BlipReceiverError.message("Folder offers were duplicated or lost their acceptance state.")
+                }
+                for scheme in [ColorScheme.light, .dark] {
+                    let file = "quick-sync-offers-\(scheme == .light ? "light" : "dark").png"
+                    render(PopupRootView().environmentObject(incoming).environment(\.colorScheme, scheme),
+                           height: PopupMetrics.maxHeight, to: directory.appendingPathComponent(file), scheme: scheme)
+                    captures.append(file)
+                }
                 let state=AppState(),receiver=BlipReceiver(root:directory.appendingPathComponent("blip-fixture"))
                 guard state.view == .transfers else {
                     throw BlipReceiverError.message("The app must open to Send by default.")

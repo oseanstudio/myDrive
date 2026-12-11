@@ -177,6 +177,21 @@ public sealed partial class MainWindow
             syncInfoFailure="Status could not load. Refresh to try again.";Render();await Task.Delay(150);await Capture(directory,"quick-errors-unavailable.png");syncInfoFailure="";
             SetMode(false);await Task.Delay(150);await Capture(directory,"full-errors.png");SetMode(true);
             BackFromSyncInfo();if(currentView!="sync"||activeDialog!=null)throw new IOException("Errors Back did not return to Sync.");
+            syncFolderOffers = [new("fixture-offer", "fixture-peer", "Incoming studio folder", false)];
+            Render();
+            if (syncOfferButton is not { Visibility: Microsoft.UI.Xaml.Visibility.Visible })
+                throw new IOException("An incoming folder offer did not show a review button.");
+            await Task.Delay(150);
+            await Capture(directory, "quick-sync-offers.png");
+            AppWindow.Hide();
+            ReleaseHiddenPage();
+            if (!hiddenPageReleased || page.Children.Count != 0 || quickSyncPane.Children.Count != 0 || SystemBackdrop != null)
+                throw new IOException("The hidden window retained its rendered page or backdrop.");
+            SetMode(true);
+            if (hiddenPageReleased || syncOfferButton is not { Visibility: Microsoft.UI.Xaml.Visibility.Visible } || SystemBackdrop == null)
+                throw new IOException("Reopening the idle window did not restore the offer and presentation.");
+            syncFolderOffers = [];
+            report["idle_ui_and_sync_offers"] = "pass: hidden controls released; pending folder offer restored";
             NavigateQuick("connections");
             if(quickTabs["connections"].IsChecked!=true||quickTabs["connections"].Content?.ToString()!="SMB Drives"||navigation.MenuItems.OfType<Microsoft.UI.Xaml.Controls.NavigationViewItem>().First(i=>i.Tag?.ToString()=="connections").Content?.ToString()!="SMB Drives")throw new IOException("SMB Drives navigation labels are inconsistent.");
             await Task.Delay(150);await Capture(directory,"quick-storage.png");

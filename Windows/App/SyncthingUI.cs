@@ -28,6 +28,7 @@ public sealed partial class MainWindow
     private static string Bytes(long count)=>count<1024?$"{count} B":count<1048576?$"{count/1024d:0.#} KB":count<1073741824?$"{count/1048576d:0.#} MB":$"{count/1073741824d:0.##} GB";
     private void StartSyncthingRefresh(){
         syncTimer.Tick+=async(_,_)=>{
+            _ = RefreshSyncFolderOffers();
             var visible=currentView=="sync" && AppWindow.IsVisible &&
                 AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -40,7 +41,7 @@ public sealed partial class MainWindow
             var interval=visible || due ? 20_000 : 120_000;
             if(!diagnosticMode&&!busy&&modalDepth==0&&Environment.TickCount64-lastSyncRefresh>=interval)
                 await RefreshSyncthing();
-        };syncTimer.Start();
+        };syncTimer.Start();_ = RefreshSyncFolderOffers();
         Closed+=(_,_)=>syncTimer.Stop();
     }
     private async Task RefreshSyncthing()
@@ -54,6 +55,7 @@ public sealed partial class MainWindow
     {
         syncRenderedSignature=SyncSignature();
         if(compact){RenderQuickSync();return;}
+        page.Children.Add(CreateSyncOfferButton());
         if(compact)page.Children.Add(Text(SyncViewName,23,true));else Heading(SyncViewName,"");
         if(syncSnapshot==null)
         {
@@ -127,7 +129,7 @@ public sealed partial class MainWindow
         await Run("Start syncing folder",async token=>{
             var result=await SyncthingService.Call("share",new{local_path=folder,device_id=device,skip_build=skipBuild},token);
             Preferences.Current.LastSyncFolder=folder;Preferences.Current.LastSyncDevice=device;Preferences.Save();
-            Info("Folder offered to "+S(result,"device_name","your device"),(B(result,"nested")?"Only this folder was offered; the overlapping folders' devices and selections stay unchanged. ":"")+"If this is a new share, accept it in Syncthing on the other device.");
+            Info("Folder offered to "+S(result,"device_name","your device"),(B(result,"nested")?"Only this folder was offered; the overlapping folders' devices and selections stay unchanged. ":"")+"For a new share, review it under Syncthing on the other device.");
             await RefreshSyncthing();
         });
     }

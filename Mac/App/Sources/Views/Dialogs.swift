@@ -40,6 +40,7 @@ struct DialogContainer: View {
     private var title: String {
         switch dialog {
         case .share: return "Sync a folder"
+        case .acceptFolder: return "Accept shared folder"
         case .devices: return "Devices"
         case .pending(_, let label): return "Pending files · \(label)"
         case .errors(_, let label): return "Folder errors · \(label)"
@@ -58,6 +59,7 @@ struct DialogContainer: View {
     private var content: some View {
         switch dialog {
         case .share: ShareDialog(close: close)
+        case .acceptFolder(let offer): AcceptSyncFolderDialog(offer: offer, close: close)
         case .devices: DevicesDialog()
         case .pending: PendingDialog()
         case .errors: ErrorsDialog()
@@ -137,6 +139,56 @@ struct ShareDialog: View {
                     ?? devices.first?.deviceID ?? ""
             }
         }
+    }
+}
+
+struct AcceptSyncFolderDialog: View {
+    @EnvironmentObject var app: AppState
+    let offer: SyncthingFolderOffer
+    let close: () -> Void
+    @State private var destination: URL?
+    @State private var twoWay = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(offer.displayName).font(.system(size: 12, weight: .semibold))
+                .lineLimit(1).truncationMode(.middle).help(offer.displayName)
+            Text("From " + app.offeringDeviceName(offer))
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            if app.syncFolderOffers.contains(offer) {
+                HStack(spacing: 6) {
+                    Button("Choose folder…", action: chooseFolder)
+                    if let destination {
+                        Text(destination.path).font(.system(size: 11)).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).help(destination.path)
+                    }
+                }
+                Toggle("Sync changes both ways", isOn: $twoWay)
+                    .font(.system(size: 11))
+            } else {
+                Text("This offer is no longer available.").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: close)
+                Button("Accept folder") {
+                    if let destination { app.acceptFolderOffer(offer, path: destination.path, twoWay: twoWay) }
+                }
+                .disabled(destination == nil || !app.syncFolderOffers.contains(offer))
+            }
+        }
+        .controlSize(.small)
+        .disabled(app.busy != nil)
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Save shared folder"
+        panel.prompt = "Use this folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        if panel.runMyDrivePicker() == .OK { destination = panel.url }
     }
 }
 

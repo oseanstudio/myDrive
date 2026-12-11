@@ -79,7 +79,7 @@ internal sealed class BlipIncomingWindow : Window
 
     public void Update(BlipTransfer transfer, string name, bool automatic, bool announce)
     {
-        if (dismissed.Contains(transfer.Id) || !announce && TransferId != transfer.Id) return;
+        if (dismissed.Contains(transfer.Id) || !announce && (!AppWindow.IsVisible || TransferId != transfer.Id)) return;
         card.Update(transfer, name, automatic);
         string next = transfer.Id + ":" + transfer.Status + ":" + transfer.HasError;
         bool changed = signature != next;
@@ -105,7 +105,13 @@ internal sealed class BlipIncomingWindow : Window
         if (TransferId == id && AppWindow.IsVisible) card.ShowFailure("Could not copy to clipboard. " + message);
     }
 
-    public void Stop() { expiry.Stop(); AppWindow.Hide(); }
+    public void Stop()
+    {
+        expiry.Stop();
+        if (!AppWindow.IsVisible) return;
+        AppWindow.Hide();
+        card.FileCard.ReleasePreview();
+    }
     public void ClearFailure() => card.ShowFailure(null);
     public void ShowFailure(string message) => card.ShowFailure(message);
 }

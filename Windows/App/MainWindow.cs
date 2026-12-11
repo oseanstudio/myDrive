@@ -28,6 +28,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string,string> health=new();
     private readonly Dictionary<string,TextBlock> smbHealthLabels=new();
     private readonly DispatcherTimer healthTimer=new();
+    private readonly DispatcherTimer hiddenPageTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private bool hiddenPageReleased;
     private readonly CancellationTokenSource smbMonitoringLifetime=new();
     private Dictionary<string,JsonElement> smbHealthState=new();
     private string smbTrigger="periodic";
@@ -109,11 +111,15 @@ public sealed partial class MainWindow : Window
         statusFooter=new Border{Child=footer,BorderBrush=Brush("DividerStrokeColorDefaultBrush"),BorderThickness=new Thickness(0,1,0,0)};Grid.SetRow(statusFooter,2);root.Children.Add(statusFooter);
         Content=root;
         root.ActualThemeChanged+=(_,_)=>ApplyCurrentTheme();
-        try{tray=new TrayIcon(hwnd,ToggleQuickMenu,Quit,()=>SetMode(false),()=>_=OnSystemResume());}catch{compact=false;}
+        try{tray=new TrayIcon(hwnd,ToggleQuickMenu,Quit,()=>SetMode(false),()=>_=OnSystemResume(),OpenSyncOfferNotification);}catch{compact=false;}
         EnableFileDrop();
         AppWindow.Closing+=(_,e)=>{if(!quitting&&tray!=null){e.Cancel=true;AppWindow.Hide();}};
-        Closed+=(_,_)=>{popupInput.Dispose();StopSmbMonitoring();updateTimer.Stop();autoUpdateTimer.Stop();cloudTimer.Stop();tray?.Dispose();operation?.Cancel();smbHosting.Dispose();};
-        AppWindow.Changed+=(_,e)=>{if(compact&&AppWindow.IsVisible)popupInput.Start();else popupInput.Stop();UpdateSmbView();UpdateBlipView();UpdateCloudTimer();UpdateInlineBlipVisibility();};
+        hiddenPageTimer.Tick += (_, _) => ReleaseHiddenPage();
+        Closed+=(_,_)=>{popupInput.Dispose();hiddenPageTimer.Stop();StopSmbMonitoring();updateTimer.Stop();autoUpdateTimer.Stop();cloudTimer.Stop();tray?.Dispose();operation?.Cancel();smbHosting.Dispose();};
+        AppWindow.Changed+=(_,e)=>{if(compact&&AppWindow.IsVisible)popupInput.Start();else popupInput.Stop();UpdateSmbView();UpdateBlipView();UpdateCloudTimer();UpdateInlineBlipVisibility();
+            if (AppWindow.IsVisible) hiddenPageTimer.Stop();
+            else if (!diagnosticMode && !quitting && !hiddenPageReleased) hiddenPageTimer.Start();
+        };
         Activated+=(_,e)=>{if(e.WindowActivationState==WindowActivationState.Deactivated)DispatcherQueue.TryEnqueue(()=>{if(!diagnosticMode&&!PopupInput.OurForeground()&&tray?.PointerInside()!=true&&!popupInput.TrackingPress&&!LeftMousePressed())DismissQuickPopup();});};
         healthTimer.Tick+=async(_,_)=>await MonitorSmb();
         if(!diagnosticMode)NetworkChange.NetworkAddressChanged+=OnSmbNetworkChanged;
@@ -126,13 +132,27 @@ public sealed partial class MainWindow : Window
     {
         if (detachedDialog != null) { detachedDialog.Activate(); return; }
         if (nativePickerDepth > 0 && !AppWindow.IsVisible) return;
-        if (!AppWindow.IsVisible && !busy && modalDepth == 0 && currentView != "transfers")
-            NavigateQuick("transfers");
+        if (!AppWindow.IsVisible && !busy && modalDepth == 0)
+        {
+            string target = syncFolderOffers.Length > 0 && incomingBlipTransfer == null ? "sync" : "transfers";
+            if (currentView != target) NavigateQuick(target);
+        }
         SetMode(true);
     }
-    public void OpenTransfers(){currentView="transfers";OpenQuickMenu();}
+    public void OpenTransfers()
+    {
+        if (detachedDialog != null) { detachedDialog.Activate(); return; }
+        if (nativePickerDepth > 0 && !AppWindow.IsVisible) return;
+        currentView = "transfers";
+        SetMode(true);
+    }
     private void SetMode(bool small,bool activate=true)
     {
+        if (hiddenPageReleased)
+        {
+            hiddenPageReleased = false;
+            SystemBackdrop = new MicaBackdrop();
+        }
         bool placePopup=small&&(!compact||!AppWindow.IsVisible||quickOrigin==null);
         compact=small;quickHeader.Visibility=small?Visibility.Visible:Visibility.Collapsed;
         navigation.PaneDisplayMode=small?NavigationViewPaneDisplayMode.LeftMinimal:NavigationViewPaneDisplayMode.Left;navigation.IsPaneVisible=!small;navigation.IsPaneOpen=!small;
@@ -153,6 +173,25 @@ public sealed partial class MainWindow : Window
         if(!compact||!AppWindow.IsVisible||nativePickerDepth>0)return;
         activeDialog?.Hide(); // Outside clicks cancel embedded confirmations, never accept them.
         AppWindow.Hide();popupInput.Stop(); // Background transfers and syncing continue.
+    }
+    private void ReleaseHiddenPage()
+    {
+        if (AppWindow.IsVisible || quitting) { hiddenPageTimer.Stop(); return; }
+        if (busy || modalDepth > 0 || nativePickerDepth > 0) return;
+        hiddenPageTimer.Stop();
+        hiddenPageReleased = true;
+        ResetSyncControls();
+        syncOfferButton = null;
+        recipientInput = null;
+        recipientRows = null;
+        filesList = null;
+        connectionsPanel = null;
+        smbHealthLabels.Clear();
+        page.Children.Clear();
+        inlineBlipCard?.FileCard.ReleasePreview();
+        inlineBlipSlot.Child = null;
+        inlineBlipCard = null;
+        SystemBackdrop = null;
     }
     private void DismissAt(Windows.Graphics.PointInt32 point,bool allowDiagnostic=false)
     {
@@ -209,7 +248,7 @@ public sealed partial class MainWindow : Window
         activity.Insert(0,entry);if(activity.Count>200)activity.RemoveRange(200,activity.Count-200);
         try{Directory.CreateDirectory(CoreBridge.DataDir);var p=Path.Combine(CoreBridge.DataDir,"activity.json");await File.WriteAllTextAsync(p+".tmp",JsonSerializer.Serialize(activity));File.Move(p+".tmp",p,true);}catch{}
     }
-    private void Render(){ResetSyncControls();UpdateQuickChrome();page.Children.Clear();if(currentView=="transfers")RenderBlip();else if(currentView=="sync-info")RenderSyncInfo();else if(currentView=="sync-attention")RenderSyncAttention();else if(currentView=="sync")RenderSyncthing();else if(currentView=="sync-files")RenderSyncFiles();else if(currentView=="activity")RenderActivity();else if(currentView=="settings")RenderSettings();else if(currentView=="cloud")RenderCloudDrives();else if(currentView=="files")RenderFiles();else RenderConnections();SizeQuickMenu();UpdateSmbView();UpdateBlipView();UpdateCloudTimer();}
+    private void Render(){if(hiddenPageReleased)return;ResetSyncControls();syncOfferButton=null;UpdateQuickChrome();page.Children.Clear();if(currentView=="transfers")RenderBlip();else if(currentView=="sync-info")RenderSyncInfo();else if(currentView=="sync-attention")RenderSyncAttention();else if(currentView=="sync")RenderSyncthing();else if(currentView=="sync-files")RenderSyncFiles();else if(currentView=="activity")RenderActivity();else if(currentView=="settings")RenderSettings();else if(currentView=="cloud")RenderCloudDrives();else if(currentView=="files")RenderFiles();else RenderConnections();SizeQuickMenu();UpdateSmbView();UpdateBlipView();UpdateCloudTimer();}
     private void Heading(string title,string subtitle){page.Children.Add(Text(title,compact?16:30,true));if(compact)return;var sub=Text(subtitle,14);sub.Foreground=Brush("TextFillColorSecondaryBrush");page.Children.Add(sub);}
     private void RenderConnections()
     {
@@ -446,7 +485,7 @@ public sealed partial class MainWindow : Window
             if(folders.Count>0&&folders.All(f=>B(f,"paused")))return TrayStatus.Attention;
             if(active.Any(f=>N(FolderStats(f),"needFiles")>0))return TrayStatus.Attention;
         }
-        return TrayStatus.Normal;
+        return syncFolderOffers.Length > 0 ? TrayStatus.Attention : TrayStatus.Normal;
     }
     private void UpdateProblemColors()
     {

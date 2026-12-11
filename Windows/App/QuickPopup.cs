@@ -182,6 +182,7 @@ public sealed partial class MainWindow
     {
         if(syncSnapshot==null)
         {
+            page.Children.Add(CreateSyncOfferButton());
             page.Children.Add(Text(syncFailure.Length>0?"Syncthing unavailable":"Connecting…",14,true));
             if(syncFailure.Length>0){var message=Text(syncFailure,12);page.Children.Add(message);}
             var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6};actions.Children.Add(QuickButton("Retry",()=>_=RefreshSyncthing()));actions.Children.Add(QuickButton("Connection…",()=>_=EditSyncthingConnection()));page.Children.Add(actions);return;
@@ -195,6 +196,7 @@ public sealed partial class MainWindow
         syncAlertLink=SyncAttentionLink(title);titleRow.Children.Add(syncAlertLink);
         UpdateSyncSummaryTitle(title);
         info.Children.Add(titleRow);
+        info.Children.Add(CreateSyncOfferButton());
         syncDetailText=QuickText(detail,11);info.Children.Add(syncDetailText);ToolTipService.SetToolTip(info,syncFailure.Length>0?syncFailure:detail);summary.Children.Add(info);
         var refresh=QuickIcon("\uE72C","Refresh sync status",()=>_=RefreshSyncthing());Grid.SetColumn(refresh,1);summary.Children.Add(refresh);
         var more=QuickIcon("\uE712","Sync tools",()=>{});var tools=new MenuFlyout();MenuAction(tools,"Devices…",()=>_=ShowQuickDevices());MenuAction(tools,"Sync a folder…",()=>_=ShowQuickShare());MenuAction(tools,"Open Syncthing",OpenSyncthing);MenuAction(tools,"Connection settings…",()=>_=EditSyncthingConnection());more.Flyout=tools;Grid.SetColumn(more,2);summary.Children.Add(more);

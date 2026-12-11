@@ -331,6 +331,30 @@ fn syncthing_snapshot_resumes_an_expired_pause_after_restart() {
 }
 
 #[test]
+fn syncthing_pending_folders_keep_offer_identity_and_encryption() {
+    let (host, worker) = server(vec![Exchange {
+        method: "GET",
+        target: "/rest/cluster/pending/folders?",
+        status: 200,
+        body: r#"{"offered-id":{"offeredBy":{"DEVICE-A":{"label":"Studio","receiveEncrypted":false},"DEVICE-B":{"Label":"Vault","RemoteEncrypted":true}}}}"#.into(),
+        expect_body: None,
+        expected_header: Some("x-api-key: test-key"),
+    }]);
+    let api = crate::syncthing::Api::new(&crate::syncthing::Connection {
+        endpoint: host,
+        api_key: "test-key".into(),
+        certificate_pem: String::new(),
+    })
+    .unwrap();
+    let result = api.execute("pending_folders", &serde_json::json!({}), std::path::Path::new("")).unwrap();
+    assert_eq!(result, serde_json::json!([
+        {"folder_id":"offered-id","device_id":"DEVICE-A","label":"Studio","encrypted":false},
+        {"folder_id":"offered-id","device_id":"DEVICE-B","label":"Vault","encrypted":true},
+    ]));
+    worker.join().unwrap();
+}
+
+#[test]
 fn syncthing_attention_previews_the_real_error_with_a_suggested_fix() {
     let (host, worker) = server(vec![Exchange {
         method: "GET",

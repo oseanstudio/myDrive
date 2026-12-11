@@ -13,16 +13,15 @@ public static class CoreBridge
         using var process=new Process { StartInfo=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=System.Text.Encoding.UTF8} };
         process.Start();
         using var registration=cancellation.Register(()=>{try {if(!process.HasExited)process.Kill(true);}catch{}});
-        var output=process.StandardOutput.ReadToEndAsync(cancellation);
-        var errors=process.StandardError.ReadToEndAsync(cancellation);
+        var output=JsonDocument.ParseAsync(process.StandardOutput.BaseStream,cancellationToken:cancellation);
+        var errors=process.StandardError.BaseStream.CopyToAsync(Stream.Null,cancellation);
         try
         {
             await process.StandardInput.WriteAsync(JsonSerializer.Serialize(request).AsMemory(),cancellation);
             process.StandardInput.Close();
             await process.WaitForExitAsync(cancellation);
-            var result=await output;await errors;
+            using var doc=await output;await errors;
             if(process.ExitCode!=0)throw new IOException("The connection service stopped unexpectedly. Please try again.");
-            using var doc=JsonDocument.Parse(result);
             if(!doc.RootElement.GetProperty("ok").GetBoolean())throw new IOException(doc.RootElement.GetProperty("error").GetString());
             return doc.RootElement.GetProperty("data").Clone();
         }

@@ -154,6 +154,24 @@ struct SyncthingDevice: Identifiable {
     var id: String { deviceID }
 }
 
+struct SyncthingFolderOffer: Identifiable, Equatable {
+    let folderID: String
+    let deviceID: String
+    let label: String
+    let encrypted: Bool
+
+    var id: String { folderID + "/" + deviceID }
+    var displayName: String { label.trimmingCharacters(in: .whitespaces).isEmpty ? folderID : label }
+
+    init?(from json: JSON) {
+        folderID = json.str("folder_id")
+        deviceID = json.str("device_id")
+        guard !folderID.isEmpty, !deviceID.isEmpty else { return nil }
+        label = json.str("label")
+        encrypted = json.bool("encrypted")
+    }
+}
+
 struct Snapshot {
     let version: String
     let folders: [SyncthingFolder]
