@@ -8,6 +8,11 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
+if (process.platform === "win32" && process.env.MYDRIVE_RUN_SYNCTHING_TEST !== "1") {
+    console.log("Skipping Syncthing network tests on Windows. Set MYDRIVE_RUN_SYNCTHING_TEST=1 to opt in.");
+    process.exit(0);
+}
+
 const [core, ...prefix] = process.argv.slice(2);
 const root = await mkdtemp(path.join(os.tmpdir(), "mydrive-sync-"));
 const profile = path.join(root, "profile");

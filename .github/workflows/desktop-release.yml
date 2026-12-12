@@ -104,6 +104,8 @@ jobs:
           exit $LASTEXITCODE
       - name: Package and exercise the installer
         shell: pwsh
+        env:
+          MYDRIVE_RUN_SYNCTHING_TEST: '1'
         run: |
           $ErrorActionPreference = 'Stop'
           $version = $env:MYDRIVE_VERSION
