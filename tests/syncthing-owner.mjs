@@ -192,6 +192,9 @@ async function selectedShare(connection, binary, identity) {
     await waitContent(path.join(destination, "project", "notes.txt"), "folder contents");
     await assert.rejects(access(path.join(destination, "private.txt")), { code: "ENOENT" });
     await writeFile(path.join(destination, explicit), "changed by recipient");
+    // Exercise the sync direction without depending on file-watcher timing on CI volumes.
+    const scan = await request(second, "scan", { folder_id: id });
+    assert.equal(scan.ok, true, scan.error);
     await waitContent(path.join(source, explicit), "changed by recipient");
     const widened = await request(connection, "share.drop.preview", { local_paths: [source], device_id: remote });
     assert.equal(widened.ok, false);
