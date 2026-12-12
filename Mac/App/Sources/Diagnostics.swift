@@ -57,7 +57,7 @@ enum Diagnostics {
                     captures.append(file)
                 }
                 guard let share = ExistingSyncShare(["folder_id": "studio", "path": "/tmp/studio", "label": "Studio",
-                    "current": [["id": "desktop", "name": "Studio desktop"]],
+                    "mode": "receiveonly", "current": [["id": "desktop", "name": "Studio desktop"]],
                     "available": [["id": "laptop", "name": "A long laptop name for overflow checking"]]]) else {
                     throw BlipReceiverError.message("The existing share fixture was invalid.")
                 }

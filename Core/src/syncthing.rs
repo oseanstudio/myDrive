@@ -621,9 +621,19 @@ impl Api {
                 self.share(data, matches!(action, "share" | "share.drop"), data_dir, drop.as_ref())
             }
             "share.targets" => self.share_targets(data),
+            "share.remove_device" => self.remove_share_device(data, data_dir),
             "snapshot" => self.snapshot_with_schedule(data_dir),
             "pending_folders" => Ok(json!(self.pending_folder_offers()?)),
             "accept_folder" => self.accept_folder_offer(data, data_dir),
+            "decline_folder" => {
+                let sender = data["device_id"].as_str().filter(|id| !id.trim().is_empty())
+                    .ok_or("Choose the offering device.")?;
+                if id.trim().is_empty() {
+                    return Err("Choose an incoming folder.".into());
+                }
+                let _lock = lock_shares(data_dir)?;
+                self.call("DELETE", &["rest", "cluster", "pending", "folders"], &[("folder", id), ("device", sender)], None)
+            }
             "device_progress" => self.device_progress(id),
             "attention" => self.folder_attention(data),
             "relocate" => self.relocate(id, data),
@@ -983,21 +993,26 @@ impl Api {
 
     fn share_targets(&self, data: &Value) -> Result<Value, String> {
         let path = data["local_path"].as_str().ok_or("Choose a local folder.")?;
-        let selected = if data["expected_folder_id"].is_string() { absolute_configured_path(path)? } else { path.into() };
-        let root = selected.canonicalize().map_err(|_| "The selected folder does not exist or cannot be opened.")?;
-        if !root.is_dir() {
-            return Err("Choose a local folder.".into());
-        }
+        let expected = data["expected_folder_id"].as_str();
+        let selected = if expected.is_some() { absolute_configured_path(path)? } else { path.into() };
+        let root = selected.canonicalize().ok().filter(|root| root.is_dir());
         let folders = self.get(&["rest", "config", "folders"], &[])?;
-        let roots = configured_roots(&folders)?;
-        let folder = exact_share_root(&root, &roots)?;
-        if let Some(expected) = data["expected_folder_id"].as_str() {
-            if folder.and_then(|folder| folder["id"].as_str()) != Some(expected) {
-                return Err("This sync folder moved or was removed. Refresh Syncthing and try again.".into());
+        let (folder, roots) = if let Some(expected) = expected {
+            let folder = folders.as_array().and_then(|folders| folders.iter().find(|folder| folder["id"] == expected))
+                .ok_or("This sync folder was removed. Refresh Syncthing and try again.")?;
+            let configured = folder["path"].as_str().ok_or("The sync folder path is missing.")?;
+            if configured != path && configured_share_path(path)? != configured_share_path(configured)? {
+                return Err("This sync folder moved. Refresh Syncthing and try again.".into());
             }
-        }
-        let Some(folder) = folder else {
-            return Ok(json!({"folder_id": null}));
+            // An unavailable path prevents adding a peer, but removing a peer only needs the configuration.
+            (folder, configured_roots(&folders).ok())
+        } else {
+            let root = root.as_ref().ok_or("The selected folder does not exist or cannot be opened.")?;
+            let roots = configured_roots(&folders)?;
+            let Some(folder) = exact_share_root(root, &roots)? else {
+                return Ok(json!({"folder_id": null}));
+            };
+            (folder, Some(roots))
         };
         let system = self.get(&["rest", "system", "status"], &[])?;
         let local = system["myID"].as_str().ok_or("Cannot identify the local Syncthing device.")?;
@@ -1005,9 +1020,11 @@ impl Api {
         let devices = devices.as_array().ok_or("Cannot read the paired Syncthing devices.")?;
         let current = share_members(folder)?;
         let mut unavailable = current.clone();
-        for (neighbor, path) in &roots {
-            if overlapping_share_paths(&root, path) {
-                unavailable.extend(share_members(neighbor)?);
+        if let (Some(root), Some(roots)) = (&root, &roots) {
+            for (neighbor, path) in roots {
+                if overlapping_share_paths(root, path) {
+                    unavailable.extend(share_members(neighbor)?);
+                }
             }
         }
         let names: std::collections::HashMap<_, _> = devices.iter()
@@ -1019,12 +1036,48 @@ impl Api {
         };
         let current: Vec<_> = current.into_iter().filter(|id| *id != local).map(caption).collect();
         let available: Vec<_> = devices.iter()
-            .filter(|device| device["paused"] != true && device["untrusted"] != true && folder["type"] != "receiveencrypted")
+            .filter(|device| root.is_some() && roots.is_some()
+                && device["paused"] != true && device["untrusted"] != true && folder["type"] != "receiveencrypted")
             .filter_map(|device| device["deviceID"].as_str())
             .filter(|id| !id.is_empty() && *id != local && !unavailable.contains(id))
             .map(caption).collect();
-        Ok(json!({"folder_id": folder["id"], "label": folder["label"], "path": friendly_path(&root),
-            "current": current, "available": available}))
+        let path = root.as_deref().map(friendly_path).unwrap_or_else(|| path.to_owned());
+        Ok(json!({"folder_id": folder["id"], "label": folder["label"], "path": path, "mode": folder["type"],
+            "current": current, "available": available, "can_add": root.is_some() && roots.is_some()}))
+    }
+
+    fn remove_share_device(&self, data: &Value, data_dir: &Path) -> Result<Value, String> {
+        let id = data["folder_id"].as_str().filter(|id| !id.is_empty()).ok_or("Choose a sync folder.")?;
+        let device = data["device_id"].as_str().filter(|id| !id.is_empty()).ok_or("Choose a shared device.")?;
+        let expected = data["expected_path"].as_str().ok_or("Refresh the folder before changing its sharing.")?;
+        let _lock = lock_shares(data_dir)?;
+        let system = self.get(&["rest", "system", "status"], &[])?;
+        let local = system["myID"].as_str().filter(|id| !id.is_empty()).ok_or("Cannot identify this device.")?;
+        if device == local {
+            return Err("Choose a remote device to stop sharing with.".into());
+        }
+        let folder = self.folder(id)?;
+        let path = folder["path"].as_str().ok_or("The sync folder path is missing.")?;
+        if path != expected && configured_share_path(path)? != configured_share_path(expected)? {
+            return Err("The folder moved. Refresh Syncthing and try again.".into());
+        }
+        let mut expected_members = share_members(&folder)?;
+        if !expected_members.remove(device) {
+            return Ok(Value::Null);
+        }
+        let remaining: Vec<_> = folder["devices"].as_array().ok_or("Cannot read this folder's shared devices.")?
+            .iter().filter(|entry| entry["deviceID"] != device).collect();
+        if self.folder(id)? != folder {
+            return Err("The folder's configuration changed. Refresh Syncthing and try again.".into());
+        }
+        let save_error = self.call("PATCH", &["rest", "config", "folders", id], &[],
+            Some(&json!({"devices": remaining}))).err();
+        let saved = self.folder(id).map_err(|error| save_error.clone().unwrap_or(error))?;
+        if share_members(&saved)? != expected_members {
+            return Err(save_error.unwrap_or_else(||
+                "Syncthing did not confirm the updated device list. Refresh before retrying.".into()));
+        }
+        Ok(Value::Null)
     }
 
     fn share(&self, data: &Value, apply: bool, data_dir: &Path, drop: Option<&DropSelection>) -> Result<Value, String> {

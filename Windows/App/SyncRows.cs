@@ -120,10 +120,11 @@ public sealed partial class MainWindow
             }
             var stats=FolderStats(folder);var state=QuickFolderState(folder,peers);var paused=B(folder,"paused");
             var shared=FolderPeers(folder);
-            string direction=S(folder,"type") switch{"sendonly"=>"To","receiveonly" or "receiveencrypted"=>"From",_=>"To & from"};
-            string peerDetail=shared.Count==0?N(folder,"device_count")>1?"Shared devices unavailable":"Not shared with another device":direction+" "+string.Join(", ",shared.Select(p=>p.Name+(p.State=="Connected"?"":" ("+p.State.ToLowerInvariant()+")")));
+            string mode=S(folder,"type");
+            string peerDetail=shared.Count==0?N(folder,"device_count")>1?"Shared devices unavailable":"Not shared with another device":
+                SyncRoute(mode,string.Join(", ",shared.Select(p=>p.Name+(p.State=="Connected"?"":" ("+p.State.ToLowerInvariant()+")"))));
             if(row.Label!=label||row.Data.ValueKind!=JsonValueKind.Object||S(row.Data,"path")!=S(folder,"path")||row.PeerDetail!=peerDetail)row.Menu=SyncFolderMenu(folder);
-            row.Update(folder,label,state+" · "+CountLabel(N(stats,"localFiles"),"file"),S(folder,"path")+"\n"+state+" · "+Bytes(N(stats,"localBytes"))+"\n"+peerDetail,paused?"\uE768":"\uE769",(paused?"Resume ":"Pause ")+label,peerDetail);
+            row.Update(folder,label,state+" · "+CountLabel(N(stats,"localFiles"),"file"),S(folder,"path")+"\n"+state+" · "+Bytes(N(stats,"localBytes"))+"\n"+(shared.Count==0?"":SyncModeLabel(mode)+"\n")+peerDetail,paused?"\uE768":"\uE769",(paused?"Resume ":"Pause ")+label,peerDetail);
             var oldIndex=folderRows.IndexOf(row);if(oldIndex!=index)folderRows.Move(oldIndex,index);
         }
     }

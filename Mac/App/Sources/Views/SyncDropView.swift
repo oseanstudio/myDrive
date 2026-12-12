@@ -15,6 +15,8 @@ struct ExistingSyncShare {
     let id: String
     let label: String
     let path: String
+    let mode: String
+    let canAdd: Bool
     let current: [Device]
     let available: [Device]
 
@@ -24,6 +26,8 @@ struct ExistingSyncShare {
         guard !id.isEmpty, !path.isEmpty else { return nil }
         let name = raw.str("label")
         label = name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : name
+        mode = raw.str("mode")
+        canAdd = raw["can_add"] as? Bool ?? true
         current = (raw["current"] as? [JSON] ?? []).compactMap(Device.init).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         available = (raw["available"] as? [JSON] ?? []).compactMap(Device.init).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -131,6 +135,17 @@ struct SyncDropView: View {
                 self.syncDropPaths = selection
                 if self.snapshot == nil { await self.refreshSnapshot() }
             }
+        }
+    }
+
+    func stopSharingFolder(_ folder: ExistingSyncShare, with device: ExistingSyncShare.Device) {
+        guard busy == nil else { return }
+        perform("Stop sharing folder", connection: device.name) {
+            _ = try await self.syncthing.call("share.remove_device", payload: [
+                "folder_id": folder.id, "device_id": device.id, "expected_path": folder.path
+            ])
+            self.dialog = nil
+            await self.refreshSnapshot()
         }
     }
 

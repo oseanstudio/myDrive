@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -211,9 +211,37 @@ async function selectedShare(connection, binary, identity) {
     assert.equal((await api(second, "config/folders/" + wholeID)).type, "receiveonly");
     await waitContent(path.join(chosen, "notes.txt"), "whole folder contents");
 
+    const detachedSource = path.join(root, "moved-whole-folder");
+    await rename(whole, detachedSource);
+    const targets = await request(connection, "share.targets", { local_path: whole, expected_folder_id: wholeID });
+    assert.equal(targets.ok, true, targets.error);
+    assert.equal(targets.data.can_add, false);
+    assert.deepEqual(targets.data.current.map(device => device.id), [remote]);
+    const removed = await request(connection, "share.remove_device", {
+        folder_id: wholeID, device_id: remote, expected_path: whole,
+    });
+    assert.equal(removed.ok, true, removed.error);
+    assert.deepEqual((await api(connection, "config/folders/" + wholeID)).devices.map(device => device.deviceID), [identity]);
+    assert.equal(await readFile(path.join(detachedSource, "notes.txt"), "utf8"), "whole folder contents");
+    assert.equal(await readFile(path.join(chosen, "notes.txt"), "utf8"), "whole folder contents");
+    assert.ok((await api(connection, "config/folders/" + id)).devices.some(device => device.deviceID === remote));
+
+    const toDecline = path.join(root, "declined-folder");
+    await mkdir(toDecline);
+    const declineOffer = await request(connection, "share", { local_path: toDecline, device_id: remote });
+    assert.equal(declineOffer.ok, true, declineOffer.error);
+    const declinedID = declineOffer.data.folder_id;
+    await waitOffer(second, declinedID, identity);
+    const declined = await request(second, "decline_folder", { folder_id: declinedID, device_id: identity });
+    assert.equal(declined.ok, true, declined.error);
+    const pending = await request(second, "pending_folders", {});
+    assert.equal(pending.ok, true, pending.error);
+    assert.ok(!pending.data.some(offer => offer.folder_id === declinedID && offer.device_id === identity));
+    assert.ok(!(await api(second, "config/folders")).some(folder => folder.id === declinedID));
+
     await api(second, "system/shutdown", { method: "POST" });
     await exited(other);
-    console.log("Incoming Syncthing offers synced to the chosen paths with receive-only and two-way modes.");
+    console.log("Verified receiving, two-way sync, declining a folder offer, and removing one share with both copies intact.");
 }
 
 try {

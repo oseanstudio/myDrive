@@ -371,12 +371,67 @@ fn existing_share_lists_members_and_only_patches_the_new_device() {
     }).unwrap();
     let targets = api.execute("share.targets", &json!({"local_path":root}), temp.path()).unwrap();
     assert_eq!(targets["folder_id"], "studio");
+    assert_eq!(targets["mode"], "receiveonly");
+    assert_eq!(targets["can_add"], true);
     assert_eq!(targets["current"], json!([{"id":"OLD","name":"Studio PC"}]));
     assert_eq!(targets["available"], json!([{"id":"NEW","name":"Laptop"}]));
     let result = api.execute("share", &json!({
         "local_path":root,"device_id":"NEW","expected_folder_id":"studio",
     }), temp.path()).unwrap();
     assert_eq!(result["offered"], true);
+    worker.join().unwrap();
+}
+
+#[test]
+fn removing_a_sync_peer_keeps_local_and_other_device_entries() {
+    use serde_json::json;
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().join("shared");
+    std::fs::create_dir(&root).unwrap();
+    let sentinel = root.join("local.txt");
+    std::fs::write(&sentinel, b"kept").unwrap();
+    let original = json!({"id":"studio","path":root,"type":"receiveonly","paused":true,"devices":[
+        {"deviceID":"LOCAL"},{"deviceID":"REMOVED"},{"deviceID":"VAULT","encryptionPassword":"keep","introducedBy":"LOCAL"}
+    ]});
+    let mut saved = original.clone();
+    saved["devices"].as_array_mut().unwrap().remove(1);
+    let get = |target, body: &serde_json::Value| Exchange {
+        method: "GET", target, status: 200, body: body.to_string(), expect_body: None, expected_header: None,
+    };
+    let (endpoint, worker) = server(vec![
+        get("/rest/system/status?", &json!({"myID":"LOCAL"})),
+        get("/rest/config/folders/studio?", &original),
+        get("/rest/config/folders/studio?", &original),
+        Exchange {
+            method: "PATCH", target: "/rest/config/folders/studio?", status: 200, body: String::new(),
+            expect_body: Some(serde_json::to_vec(&json!({"devices": saved["devices"]})).unwrap()),
+            expected_header: None,
+        },
+        get("/rest/config/folders/studio?", &saved),
+    ]);
+    let api = crate::syncthing::Api::new(&crate::syncthing::Connection {
+        endpoint, api_key: "fixture".into(), certificate_pem: String::new(),
+    }).unwrap();
+    api.execute("share.remove_device", &json!({
+        "folder_id":"studio", "device_id":"REMOVED", "expected_path":root,
+    }), data.path()).unwrap();
+    assert_eq!(std::fs::read(sentinel).unwrap(), b"kept");
+    worker.join().unwrap();
+}
+
+#[test]
+fn declining_a_sync_offer_targets_only_its_sender() {
+    use serde_json::json;
+    let data = tempfile::tempdir().unwrap();
+    let (endpoint, worker) = server(vec![Exchange {
+        method: "DELETE", target: "/rest/cluster/pending/folders?folder=studio&device=DEVICE-B",
+        status: 200, body: String::new(), expect_body: None, expected_header: None,
+    }]);
+    let api = crate::syncthing::Api::new(&crate::syncthing::Connection {
+        endpoint, api_key: "fixture".into(), certificate_pem: String::new(),
+    }).unwrap();
+    assert!(api.execute("decline_folder", &json!({"folder_id":"studio"}), data.path()).is_err());
+    api.execute("decline_folder", &json!({"folder_id":"studio", "device_id":"DEVICE-B"}), data.path()).unwrap();
     worker.join().unwrap();
 }
 

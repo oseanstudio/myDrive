@@ -33,6 +33,24 @@ VERSION_FILE = Path(__file__).with_name("version.txt")
 VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.is_file() else "0.4.17"
 
 
+def sync_route(mode, peers):
+    return {
+        "sendonly": f"This device → {peers}",
+        "receiveonly": f"This device ← {peers}",
+        "receiveencrypted": f"This device ← {peers}",
+        "sendreceive": f"This device ↔ {peers}",
+    }.get(mode, peers)
+
+
+def sync_mode_label(mode):
+    return {
+        "sendonly": "Send only on this device",
+        "receiveonly": "Receive only on this device",
+        "receiveencrypted": "Receive only on this device",
+        "sendreceive": "Two-way on this device",
+    }.get(mode, "Sync mode unavailable")
+
+
 def folders_needing_attention(snapshot):
     def has_error(folder):
         status = folder.get("status") or {}
@@ -706,12 +724,23 @@ class MyDrive(Gtk.Application):
         fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         fields.append(label("Currently sharing with", "heading"))
         current = sorted(targets["current"], key=lambda device: device["name"].casefold())
+        mode = targets.get("mode")
         if not current:
             fields.append(label("No other devices", "dim-label"))
+        else:
+            fields.append(label(sync_mode_label(mode), "dim-label"))
+
+        def stop_sharing(device):
+            dialog.close()
+            self.work("sync", "Stop sharing folder",
+                      lambda: self.sync.request("share.remove_device", folder_id=targets["folder_id"],
+                                                device_id=device["id"], expected_path=targets["path"]),
+                      lambda _: self.refresh_sync(quiet=True))
+
         for device in current:
-            item = label(device["name"])
-            item.set_tooltip_text(device["id"])
-            fields.append(item)
+            stop = button("Stop sharing", lambda device=device: stop_sharing(device))
+            stop.set_tooltip_text("Stop sharing with " + device["name"])
+            fields.append(row(sync_route(mode, device["name"]), "", stop))
 
         def share(device):
             dialog.close()
@@ -723,7 +752,8 @@ class MyDrive(Gtk.Application):
         fields.append(label("Share with another device", "heading"))
         available = sorted(targets["available"], key=lambda device: device["name"].casefold())
         if not available:
-            fields.append(label("No other eligible devices", "dim-label"))
+            fields.append(label("No other eligible devices" if targets.get("can_add", True)
+                                else "Check folder locations to add devices.", "dim-label"))
         for device in available:
             action = button(device["name"], lambda device=device: share(device))
             action.set_tooltip_text(device["id"])
@@ -904,6 +934,21 @@ class MyDrive(Gtk.Application):
         self.withdraw_notification("sync-offers")
         self.render_sync()
 
+    def decline_sync_offer(self, offer):
+        key = self.sync_offer_key(offer)
+
+        def declined(_):
+            self.sync_offers = [pending for pending in self.sync_offers if self.sync_offer_key(pending) != key]
+            if not self.sync_offers:
+                self.withdraw_notification("sync-offers")
+            if self.main_window_visible() and self.stack.get_visible_child_name() == "Sync" and not (
+                self.browse or self.sync_attention or self.sync_issue_folder is not None
+            ):
+                self.render_sync()
+
+        self.work("sync", "Decline folder offer",
+                  lambda: self.sync.request("decline_folder", folder_id=key[0], device_id=key[1]), declined)
+
     def review_sync_offer(self, offer):
         folder = offer["label"] or offer["folder_id"]
         description = Gtk.Label(label=f'{folder} · From {self.sync_offer_sender(offer)}', xalign=0, wrap=True,
@@ -952,7 +997,8 @@ class MyDrive(Gtk.Application):
         page.append(row("Syncthing", version, button("Refresh", self.refresh_sync)))
         for offer in self.sync_offers:
             page.append(row(offer["label"] or offer["folder_id"], "From " + self.sync_offer_sender(offer),
-                            button("Review…", lambda offer=offer: self.review_sync_offer(offer))))
+                            button("Review", lambda offer=offer: self.review_sync_offer(offer)),
+                            button("Decline", lambda offer=offer: self.decline_sync_offer(offer))))
         if warning := error or self.snapshot.get("scheduled_pause_error"):
             page.append(Gtk.Label(label=warning, xalign=0, wrap=True, max_width_chars=42))
         folders = self.snapshot.get("folders", [])
@@ -974,9 +1020,12 @@ class MyDrive(Gtk.Application):
                 state = "Paused until " + datetime.fromtimestamp(folder["paused_until"]).strftime("%b %d %H:%M")
             need = status.get("needFiles", 0)
             peers = [devices[key].get("name") or key for key in folder.get("device_ids", []) if key in devices]
-            detail = " · ".join([state] + ([f"{need} pending"] if need else []) + peers)
+            mode = folder.get("type")
+            detail = " · ".join([state] + ([f"{need} pending"] if need else []))
+            if peers:
+                detail += "\n" + sync_route(mode, ", ".join(peers))
             actions = menu([
-                ("Share with another device…", lambda f=folder: self.review_sync_share(f["path"], f["id"])),
+                ("Manage sharing…", lambda f=folder: self.review_sync_share(f["path"], f["id"])),
                 ("Pause" if not folder.get("paused") else "Resume",
                  lambda f=folder: self.sync_action(f, "pause", paused=not f.get("paused"))),
                 ("Pause until…", lambda f=folder: self.choose_sync_pause(f)),
@@ -988,8 +1037,11 @@ class MyDrive(Gtk.Application):
                 ("Protect version history", lambda f=folder: self.sync_action(f, "protect")),
                 ("Stop syncing folder…", lambda f=folder: self.stop_folder(f)),
             ])
-            page.append(row(name, detail, button("Browse", lambda f=folder: self.browse_folder(f, "")),
-                            button("Open", lambda f=folder: self.open_path(f.get("path"))), actions))
+            item = row(name, detail, button("Browse", lambda f=folder: self.browse_folder(f, "")),
+                       button("Open", lambda f=folder: self.open_path(f.get("path"))), actions)
+            if peers:
+                item.set_tooltip_text(sync_mode_label(mode) + "\n" + sync_route(mode, ", ".join(peers)))
+            page.append(item)
         if not folders and not error:
             page.append(label("No synced folders."))
         if devices:
@@ -1498,7 +1550,8 @@ class MyDrive(Gtk.Application):
         self.sync_offers = [{"folder_id": "offered", "device_id": "device", "label": "Incoming studio folder"}]
         self.render_sync()
         offer_row = self.pages["Sync"].get_first_child().get_next_sibling()
-        assert offer_row.get_last_child().get_label() == "Review…"
+        assert offer_row.get_last_child().get_label() == "Decline"
+        assert offer_row.get_last_child().get_prev_sibling().get_label() == "Review"
         assert self.sync_offer_sender(self.sync_offers[0]) == "Studio laptop"
         self.sync_offers = []
         self.render_sync()

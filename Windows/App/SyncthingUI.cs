@@ -83,10 +83,18 @@ public sealed partial class MainWindow
             var id=S(folder,"id");var label=S(folder,"label",id);var card=new StackPanel{Spacing=8};card.Children.Add(Text(label,16,true));var location=Text(S(folder,"path"),12);location.TextTrimming=TextTrimming.CharacterEllipsis;location.MaxLines=2;card.Children.Add(location);
             var paused=B(folder,"paused");var state=folder.TryGetProperty("status",out var statusData)?S(statusData,"state","Unknown"):S(folder,"error","Unavailable");
             var members=folder.TryGetProperty("device_ids",out var ids)?ids.EnumerateArray().Select(v=>v.GetString()).ToHashSet():new HashSet<string?>();var online=peers.Any(p=>p.Connected&&members.Contains(p.Id));card.Children.Add(Text(paused?PausedFolderLabel(folder):state=="idle"?(online?"Local files up to date":"Available offline · waiting for a device"):state=="syncing"?"Syncing changes…":state.Contains("scan")?"Checking for changes…":state,13,true));
+            var shared = FolderPeers(folder);
+            if (shared.Count > 0)
+            {
+                string mode = S(folder, "type");
+                var route = Text(SyncRoute(mode, string.Join(", ", shared.Select(peer => peer.Name))), 12);
+                ToolTipService.SetToolTip(route, SyncModeLabel(mode));
+                card.Children.Add(route);
+            }
             if(folder.TryGetProperty("status",out statusData)){card.Children.Add(Text($"{N(statusData,"localFiles"):N0} files on this computer · {Bytes(N(statusData,"localBytes"))}"+(N(statusData,"needFiles")>0?$"\n{N(statusData,"needFiles"):N0} files / {Bytes(N(statusData,"needBytes"))} remaining":""),12));if(N(statusData,"pullErrors")>0)card.Children.Add(Text($"{N(statusData,"pullErrors")} file errors need attention",12,true));}
             var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=7};actions.Children.Add(Button("Choose files",()=>_=OpenSyncFolder(id,label,""),true));actions.Children.Add(Button(paused?"Resume":"Pause",()=>_=PauseSyncFolder(id,!paused,label)));
             var more=new Button{Content="···"};var flyout=new MenuFlyout();void Menu(string text,Action action){var item=new MenuFlyoutItem{Text=text};item.Click+=(_,_)=>action();flyout.Items.Add(item);}
-            Menu("Share with another device…",()=>_=ReviewSyncShare(S(folder,"path"),id));
+            Menu("Manage sharing…",()=>_=ReviewSyncShare(S(folder,"path"),id));
             Menu("Device progress",()=>_=ShowSyncInfo(id,"device_progress","Device progress"));
             Menu("Pause until…",()=>_=ChooseSyncPause(folder));
             Menu("Rescan",()=>_=SyncAction("scan",new{folder_id=id},"Rescan "+label));Menu("Show errors",()=>_=ShowSyncInfo(id,"errors","Folder errors"));Menu("Pending files",()=>_=ShowSyncInfo(id,"need","Pending files"));Menu("Saved versions",()=>_=ShowSyncVersions(id,label));Menu("Protect version history",()=>_=SyncAction("protect",new{folder_id=id},"Protect history for "+label));Menu("Open local folder",()=>OpenPath(S(folder,"path")));flyout.Items.Add(new MenuFlyoutSeparator());Menu("Stop syncing folder…",()=>_=StopSyncFolder(id,label,S(folder,"path")));more.Flyout=flyout;actions.Children.Add(more);card.Children.Add(actions);page.Children.Add(Card(card));

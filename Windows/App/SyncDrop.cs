@@ -110,20 +110,46 @@ public sealed partial class MainWindow
             var dialog = SyncDropDialog(title.Length == 0 ? DropItemName(path) : title, rows);
             rows.Children.Add(QuickText("Currently sharing with", 12, true));
             var current = Items(targets, "current").OrderBy(device => S(device, "name"), StringComparer.CurrentCultureIgnoreCase).ToArray();
+            string mode = S(targets, "mode");
+            Peer? removing = null;
             if (current.Length == 0) rows.Children.Add(QuickText("No other devices", 12));
+            else rows.Children.Add(QuickText(SyncModeLabel(mode), 11));
             foreach (var peer in current)
             {
-                var name = QuickText(S(peer, "name"), 12);
-                ToolTipService.SetToolTip(name, S(peer, "id"));
-                rows.Children.Add(name);
+                var device = new Peer(S(peer, "id"), S(peer, "name"), false);
+                var name = QuickText(SyncRoute(mode, device.Name), 12);
+                ToolTipService.SetToolTip(name, device.Name + " · " + device.Id);
+                var remove = QuickButton("Stop sharing", () => { removing = device; dialog.Hide(); });
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, "Stop sharing with " + device.Name);
+                var row = new Grid { ColumnSpacing = 6 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                name.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(remove, 1);
+                row.Children.Add(name);
+                row.Children.Add(remove);
+                rows.Children.Add(row);
             }
             rows.Children.Add(QuickText("Share with another device", 12, true));
             var available = Items(targets, "available").Select(peer => new Peer(S(peer, "id"), S(peer, "name"), false))
                 .OrderBy(peer => peer.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-            if (available.Count == 0) rows.Children.Add(QuickText("No other eligible devices", 12));
+            if (available.Count == 0) rows.Children.Add(QuickText(
+                B(targets, "can_add") ? "No other eligible devices" : "Check folder locations to add devices.", 12));
             Peer? selected = null;
             AddSyncDropDevices(rows, available, peer => { selected = peer; dialog.Hide(); });
             await ShowDialog(dialog);
+            if (removing is { } deviceToRemove)
+            {
+                await Run("Stop sharing folder", async token =>
+                {
+                    await SyncthingService.Call("share.remove_device", new
+                    {
+                        folder_id = folderId, device_id = deviceToRemove.Id, expected_path = S(targets, "path")
+                    }, token);
+                    await RefreshSyncthing();
+                    Info("Stopped sharing with " + deviceToRemove.Name, "");
+                });
+            }
             if (selected is { } target)
             {
                 await Run("Share folder", async token =>
@@ -145,6 +171,22 @@ public sealed partial class MainWindow
         }
         finally { reviewingSyncShare = false; }
     }
+
+    private static string SyncRoute(string mode, string peers) => mode switch
+    {
+        "sendonly" => "This device → " + peers,
+        "receiveonly" or "receiveencrypted" => "This device ← " + peers,
+        "sendreceive" => "This device ↔ " + peers,
+        _ => peers
+    };
+
+    private static string SyncModeLabel(string mode) => mode switch
+    {
+        "sendonly" => "Send only on this device",
+        "receiveonly" or "receiveencrypted" => "Receive only on this device",
+        "sendreceive" => "Two-way on this device",
+        _ => "Sync mode unavailable"
+    };
 
     private ContentDialog SyncDropDialog(string title, StackPanel rows) => new() {
         XamlRoot = root.XamlRoot, Title = title, CloseButtonText = "Cancel",

@@ -1041,6 +1041,17 @@ final class AppState: ObservableObject {
         !offer.encrypted && snapshot?.folders.contains(where: { $0.id == offer.folderID }) != true
     }
 
+    func declineFolderOffer(_ offer: SyncthingFolderOffer) {
+        guard busy == nil, syncFolderOffers.contains(offer) else { return }
+        perform("Decline folder offer", connection: offeringDeviceName(offer)) {
+            _ = try await self.syncthing.call("decline_folder", payload: [
+                "folder_id": offer.folderID, "device_id": offer.deviceID
+            ])
+            self.updateSyncFolderOffers(self.syncFolderOffers.filter { $0.id != offer.id })
+            await self.refreshSyncFolderOffers(afterChange: true)
+        }
+    }
+
     func acceptFolderOffer(_ offer: SyncthingFolderOffer, path: String, twoWay: Bool) {
         guard busy == nil, syncFolderOffers.contains(offer), canAcceptFolderOffer(offer) else { return }
         perform("Accepting \(offer.displayName)…", connection: offeringDeviceName(offer)) {

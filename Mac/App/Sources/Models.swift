@@ -115,13 +115,6 @@ struct SyncthingFolder: Identifiable {
     let canRelocate: Bool
     var displayName: String { label.isEmpty ? id : label }
     var hasError: Bool { (error?.isEmpty == false) || status.pullErrors > 0 || status.errors > 0 }
-    var peerDirection: String {
-        switch type {
-        case "sendonly": return "To"
-        case "receiveonly", "receiveencrypted": return "From"
-        default: return "To & from"
-        }
-    }
 }
 
 struct FolderStatus {

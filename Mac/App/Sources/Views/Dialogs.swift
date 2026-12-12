@@ -155,13 +155,25 @@ private struct ShareExistingSyncFolder: View {
             if folder.current.isEmpty {
                 Text("No other devices").font(.caption).foregroundStyle(.secondary)
             }
+            if !folder.current.isEmpty {
+                Text(FolderFlow.modeLabel(folder.mode)).font(.caption).foregroundStyle(.secondary)
+            }
             ForEach(folder.current) { device in
-                Text(device.name).font(.caption).lineLimit(1).help(device.id)
+                HStack(spacing: 6) {
+                    Text(FolderFlow.route(folder.mode, peers: device.name))
+                        .font(.caption).lineLimit(1)
+                        .help(FolderFlow.modeLabel(folder.mode) + "\n" + device.name + " · " + device.id)
+                    Spacer(minLength: 0)
+                    Button("Stop sharing", role: .destructive) { app.stopSharingFolder(folder, with: device) }
+                        .accessibilityLabel("Stop sharing with " + device.name)
+                        .disabled(app.busy != nil)
+                }
             }
             Divider()
             Text("Share with another device").font(.caption.weight(.semibold))
             if folder.available.isEmpty {
-                Text("No other eligible devices").font(.caption).foregroundStyle(.secondary)
+                Text(folder.canAdd ? "No other eligible devices" : "Check folder locations to add devices.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(folder.available) { device in
                 Button {

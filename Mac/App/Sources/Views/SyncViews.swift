@@ -65,13 +65,15 @@ struct SyncView: View {
                     }
                     Spacer(minLength: 2)
                     if app.canAcceptFolderOffer(offer) {
-                        Button("Review…") { app.dialog = .acceptFolder(offer) }
+                        Button("Review") { app.dialog = .acceptFolder(offer) }
                             .accessibilityLabel("Review " + offer.displayName)
                     } else {
-                        Button("Open Syncthing", action: app.openSyncthingWeb)
+                        Button("Review", action: app.openSyncthingWeb)
                             .help(offer.encrypted ? "Configure the encrypted share in Syncthing."
                                   : "Add this sender to the existing folder in Syncthing.")
                     }
+                    Button("Decline") { app.declineFolderOffer(offer) }
+                        .accessibilityLabel("Decline " + offer.displayName)
                 }
                 .controlSize(.small)
                 .disabled(app.busy != nil)
@@ -300,14 +302,17 @@ struct FolderRow: View {
             .accessibilityLabel("\(folder.paused ? "Resume" : "Pause") \(folder.displayName)")
             Menu {
                 if let snapshot = app.snapshot {
-                    Section(folder.peerDirection) {
-                        ForEach(snapshot.peers(for: folder)) { peer in
-                            Text("\(peer.name) · \(peer.state)")
+                    let peers = snapshot.peers(for: folder)
+                    if !peers.isEmpty {
+                        Section(FolderFlow.modeLabel(folder.type)) {
+                            ForEach(peers) { peer in
+                                Text(FolderFlow.route(folder.type, peers: peer.name) + " · " + peer.state)
+                            }
                         }
                     }
                 }
                 Button("Choose files") { app.openFolderFiles(folder) }
-                Button("Share with another device…") { app.reviewSyncShare(path: folder.path, expectedFolderID: folder.id) }
+                Button("Manage sharing…") { app.reviewSyncShare(path: folder.path, expectedFolderID: folder.id) }
                 Button("Open local folder") { app.openLocalFolder(folder.path) }
                 Button("Device progress") { app.openDeviceProgress(folder) }
                 Button("Pause until…") { app.chooseSyncPause(folder) }
@@ -357,7 +362,8 @@ struct FolderRow: View {
     private var peerHelp: String {
         guard let snapshot = app.snapshot else { return "Shared devices unavailable" }
         let peers = snapshot.peers(for: folder)
-        return peers.isEmpty ? snapshot.peerCaption(for: folder) : folder.peerDirection + "\n" + peers.map { "\($0.name) · \($0.state)" }.joined(separator: "\n")
+        return peers.isEmpty ? snapshot.peerCaption(for: folder) : FolderFlow.modeLabel(folder.type) + "\n" +
+            peers.map { FolderFlow.route(folder.type, peers: $0.name) + " · " + $0.state }.joined(separator: "\n")
     }
 }
 

@@ -12,11 +12,13 @@ public sealed partial class MainWindow
     private SyncFolderOffer[] syncFolderOffers = [];
     private Button? syncOfferButton;
     private bool checkingSyncOffers;
+    private int syncOffersRevision;
 
     private async Task RefreshSyncFolderOffers()
     {
         if (checkingSyncOffers || quitting) return;
         checkingSyncOffers = true;
+        int revision = syncOffersRevision;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -28,7 +30,7 @@ public sealed partial class MainWindow
                 return new SyncFolderOffer(id, S(item, "device_id"), label.Length == 0 ? id : label, B(item, "encrypted"));
             }).OrderBy(offer => offer.Label, StringComparer.CurrentCultureIgnoreCase)
               .ThenBy(offer => offer.Folder).ThenBy(offer => offer.Device).ToArray();
-            if (quitting || offers.SequenceEqual(syncFolderOffers)) return;
+            if (quitting || revision != syncOffersRevision || offers.SequenceEqual(syncFolderOffers)) return;
             var previous = syncFolderOffers.Select(offer => (offer.Folder, offer.Device)).ToHashSet();
             var added = offers.Where(offer => !previous.Contains((offer.Folder, offer.Device))).ToArray();
             syncFolderOffers = offers;
@@ -65,7 +67,7 @@ public sealed partial class MainWindow
     private void UpdateSyncOfferButton()
     {
         if (syncOfferButton == null) return;
-        syncOfferButton.Content = syncFolderOffers.Length == 1 ? "Review incoming folder…" : $"Review {syncFolderOffers.Length} incoming folders…";
+        syncOfferButton.Content = syncFolderOffers.Length == 1 ? "Incoming folder…" : $"{syncFolderOffers.Length} incoming folders…";
         syncOfferButton.Visibility = syncFolderOffers.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -101,20 +103,34 @@ public sealed partial class MainWindow
         review.Children.Add(select);
         review.Children.Add(twoWay);
         var dialog = new ContentDialog { Title = "Incoming folders", XamlRoot = root.XamlRoot, Content = review,
-            PrimaryButtonText = "Choose folder…", CloseButtonText = "Cancel" };
+            PrimaryButtonText = "Review", SecondaryButtonText = "Decline", CloseButtonText = "Cancel" };
         void UpdateChoice()
         {
             int index = select.SelectedIndex;
             bool webReview = index >= 0 && SyncOfferNeedsWebReview(offers[index]);
             dialog.IsPrimaryButtonEnabled = index >= 0;
-            dialog.PrimaryButtonText = webReview ? "Open Syncthing" : "Choose folder…";
+            dialog.IsSecondaryButtonEnabled = index >= 0;
             twoWay.IsEnabled = !webReview;
         }
         select.SelectionChanged += (_, _) => UpdateChoice();
         UpdateChoice();
-        if (await ShowDialog(dialog) != ContentDialogResult.Primary || select.SelectedIndex < 0) return;
+        var response = await ShowDialog(dialog);
+        if (response is not (ContentDialogResult.Primary or ContentDialogResult.Secondary) || select.SelectedIndex < 0) return;
         var selected = offers[select.SelectedIndex];
         if (!syncFolderOffers.Contains(selected)) { Info("Folder offer changed", "Review the current offers again."); return; }
+        if (response == ContentDialogResult.Secondary)
+        {
+            await Run("Decline folder offer", async token =>
+            {
+                await SyncthingService.Call("decline_folder", new { folder_id = selected.Folder, device_id = selected.Device }, token);
+                syncOffersRevision++;
+                syncFolderOffers = syncFolderOffers.Where(offer => offer.Folder != selected.Folder || offer.Device != selected.Device).ToArray();
+                UpdateSyncOfferButton();
+                UpdateProblemColors();
+                await RefreshSyncFolderOffers();
+            });
+            return;
+        }
         if (SyncOfferNeedsWebReview(selected)) { OpenSyncthing(); return; }
         var picker = new FolderPicker { CommitButtonText = "Accept and sync here" };
         InitializeWithWindow.Initialize(picker, hwnd);
