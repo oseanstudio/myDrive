@@ -18,6 +18,20 @@ public sealed partial class MainWindow
         _ = ChooseLinkSenders();
     }
 
+    private void DismissOpenedLink(string id)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (quitting) return;
+            dismissedIncomingBlips.Add(id);
+            if (blipIncomingWindow?.TransferId == id) blipIncomingWindow.Stop();
+            if (incomingBlipTransfer?.Id != id) return;
+            incomingBlipTransfer = null;
+            incomingBlipDetail = false;
+            inlineBlipSlot.Visibility = Visibility.Collapsed;
+        });
+    }
+
     private void UpdateIncomingBlip(BlipTransfer transfer, bool announce)
     {
         if (quitting || dismissedIncomingBlips.Contains(transfer.Id) ||

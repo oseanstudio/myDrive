@@ -98,12 +98,15 @@ public sealed partial class MainWindow
                 if (!Preferences.Current.BlipAutoOpenLinks ||
                     !BlipTrustPolicy.Allowed(status, Preferences.Current.BlipAutoOpenAccount, Preferences.Current.BlipAutoOpenPeers, transport)) return;
                 var opened = new HashSet<string>();
+                bool allOpened = files.Count is > 0 and <= 16 && files.All(BlipReceivedFiles.IsShortcut);
                 foreach (var file in files.Where(BlipReceivedFiles.IsShortcut).Take(16))
                 {
                     var url = await BlipLinkOpener.ReadShortcutAsync(file);
-                    if (url != null && Preferences.Current.BlipAutoOpenLinks && opened.Add(url.AbsoluteUri))
+                    if (url == null || !Preferences.Current.BlipAutoOpenLinks) { allOpened = false; continue; }
+                    if (opened.Add(url.AbsoluteUri))
                         Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
                 }
+                if (allOpened) DismissOpenedLink(id);
                 break;
         }
     }

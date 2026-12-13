@@ -140,6 +140,12 @@ private final class BlipNoticePanel: NSPanel {
         return visible
     }
 
+    func dismissOpenedLink(_ transferID: String) {
+        dismissed.insert(transferID)
+        waiting.removeAll { $0 == transferID }
+        if id == transferID { dismiss(showNext: true) }
+    }
+
     func dismiss(showNext: Bool = false) {
         if !id.isEmpty { dismissed.insert(id) }
         id = ""

@@ -163,7 +163,7 @@ public sealed partial class MainWindow
                 var route = prefs.BlipPhoneRoute;
                 bool forwarding = prefs.BlipPhoneHandoffEnabled && route?.Approved(snapshot.Status, prefs) == true;
                 await LinkOpener.ProcessAsync(snapshot.Status, snapshot.Transfers, prefs.BlipAutoOpenLinks,
-                    AllowedLinkSender, forwarding ? route : null, phoneHandoff).ConfigureAwait(false);
+                    AllowedLinkSender, forwarding ? route : null, phoneHandoff, DismissOpenedLink).ConfigureAwait(false);
                 waitingPhoneLinks = 0;
                 if (route != null && route.Owner.Equals(owner, StringComparison.OrdinalIgnoreCase))
                 {

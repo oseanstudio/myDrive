@@ -80,8 +80,15 @@ enum BlipMacEngine: Int32, LocalizedError {
         let storage = BlipMacPaths.managedProfile.appendingPathComponent("state", isDirectory: true)
         let useDesktopProfile: Bool
         do {
-            try checkProfile(desktopState)
-            useDesktopProfile = true
+            // A pinned myDrive identity must not switch accounts or trigger a
+            // permission prompt for the separate Blip app on background launch.
+            if UserDefaults.standard.bool(forKey: "BlipUseManagedProfile") {
+                try checkProfile(storage.appendingPathComponent("state.dat"))
+                useDesktopProfile = false
+            } else {
+                try checkProfile(desktopState)
+                useDesktopProfile = true
+            }
         } catch BlipMacEngine.permission {
             // A separate, existing myDrive sign-in is still usable if access to Blip's profile was denied.
             guard (try? checkProfile(storage.appendingPathComponent("state.dat"))) != nil else { throw Self.permission }

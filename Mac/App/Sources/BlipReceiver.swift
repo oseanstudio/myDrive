@@ -8,7 +8,10 @@ enum BlipReceiverError: LocalizedError {
     var errorDescription: String? { if case .message(let text) = self { return text }; return nil }
 }
 
-extension Notification.Name { static let myDriveIncomingBlip = Notification.Name("io.mydrive.blip.incoming") }
+extension Notification.Name {
+    static let myDriveBlipLinkOpened = Notification.Name("io.mydrive.blip.linkOpened")
+    static let myDriveIncomingBlip = Notification.Name("io.mydrive.blip.incoming")
+}
 
 struct BlipRecentRecipient: Codable, Identifiable {
     let peer: String
@@ -353,11 +356,15 @@ struct BlipQueuedSend: Codable, Identifiable {
             guard autoOpen, policy.allows(transport, account: account) else { return }
             let shortcuts = paths.filter { ["url", "webloc"].contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }.prefix(16)
             var opened = Set<URL>()
+            var allOpened = !shortcuts.isEmpty && shortcuts.count == paths.count
             for path in shortcuts {
                 let link = await Task.detached { BlipWebLink.read(path) }.value
                 if let link, autoOpen, policy.allows(transport, account: account),
-                   selfPeer == owner, opened.insert(link).inserted { NSWorkspace.shared.open(link) }
+                   selfPeer == owner {
+                    if opened.insert(link).inserted && !NSWorkspace.shared.open(link) { allOpened = false }
+                } else { allOpened = false }
             }
+            if allOpened { NotificationCenter.default.post(name: .myDriveBlipLinkOpened, object: id) }
         default: break
         }
     }
@@ -646,16 +653,25 @@ struct BlipQueuedSend: Codable, Identifiable {
                 let skip = identity+":skip:"+transfer.id
                 if claims.contains(skip) { continue }
                 guard autoOpen && policy.allows(transfer,account:account) else { try claims.claim(skip); continue }
+                var openedLink = false
+                var allOpened = transfer.link_only == true
                 for location in (transfer.link_files ?? []).prefix(256) {
                     let fileKey = identity+":file:"+transfer.id+":"+location
-                    if claims.contains(fileKey) { continue }
-                    guard let url = await Task.detached(operation:{BlipWebLink.read(location)}).value else { continue }
-                    guard autoOpen && policy.allows(transfer,account:account) && session == identity else { continue }
+                    if claims.contains(fileKey) { allOpened = false; continue }
+                    guard let url = await Task.detached(operation:{BlipWebLink.read(location)}).value else { allOpened = false; continue }
+                    guard autoOpen && policy.allows(transfer,account:account) && session == identity else { allOpened = false; continue }
                     let open = try claims.claim(identity+":link:"+transfer.id+":"+url.absoluteString)
                     try claims.claim(fileKey)
                     if open {
-                        if !NSWorkspace.shared.open(url) { problem = "The received link could not open. Open it manually from the received folder." }
+                        if NSWorkspace.shared.open(url) { openedLink = true }
+                        else {
+                            allOpened = false
+                            problem = "The received link could not open. Open it manually from the received folder."
+                        }
                     }
+                }
+                if openedLink && allOpened {
+                    NotificationCenter.default.post(name: .myDriveBlipLinkOpened, object: transfer.id)
                 }
             }
         } catch { problem = error.localizedDescription; state = "Blip needs attention"; session = "";selfPeer="";setActivity(false) }

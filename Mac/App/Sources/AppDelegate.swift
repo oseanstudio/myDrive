@@ -468,6 +468,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             guard let self, let window = notification.object as? NSWindow, window === self.fullWindow else { return }
             self.fullWindow = nil
         }
+        NotificationCenter.default.addObserver(forName: .myDriveBlipLinkOpened, object: nil, queue: .main) { [weak self] notification in
+            guard let id = notification.object as? String else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.blipNotice.dismissOpenedLink(id)
+                if self.appState.incomingBlipID == id {
+                    self.appState.incomingBlipID = nil
+                    self.appState.incomingBlipDetails = false
+                }
+            }
+        }
         NotificationCenter.default.addObserver(forName: .myDriveIncomingBlip, object: nil, queue: .main) { [weak self] notification in
             guard let id = notification.object as? String else { return }
             Task { @MainActor [weak self] in

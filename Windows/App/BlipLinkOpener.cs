@@ -38,7 +38,7 @@ public sealed class BlipLinkOpener
         File.Move(ledger + ".tmp", ledger, true);
     }
     public async Task ProcessAsync(BlipStatus status, IReadOnlyList<BlipTransfer> transfers, bool enabled, Func<BlipTransfer,bool>? permitted = null,
-        BlipPhoneRoute? route = null, BlipPhoneHandoff? queue = null)
+        BlipPhoneRoute? route = null, BlipPhoneHandoff? queue = null, Action<string>? onOpened = null)
     {
         if (!status.Authenticated) return;
         await gate.WaitAsync();
@@ -61,13 +61,14 @@ public sealed class BlipLinkOpener
                 if (handled.Contains(Hash(scope + ":skip:" + transfer.Id))) continue;
                 bool forward = queue != null && route?.Matches(transfer) == true;
                 if (!forward && (!enabled || permitted?.Invoke(transfer) != true)) { handled.Add(Hash(scope + ":skip:" + transfer.Id)); Save(); continue; }
+                bool opened = false, allOpened = transfer.LinkOnly;
                 foreach (var file in transfer.LinkFiles.Take(256))
                 {
                     string fileKey = Hash(scope + ":file:" + transfer.Id + ":" + file);
-                    if (handled.Contains(fileKey)) continue;
+                    if (handled.Contains(fileKey)) { allOpened = false; continue; }
                     var url = await ReadShortcutAsync(file);
                     if (currentGeneration != generation) return;
-                    if (url == null) continue;
+                    if (url == null) { allOpened = false; continue; }
                     string key = Hash(scope + ":link:" + transfer.Id + ":" + url.AbsoluteUri);
                     if (!handled.Add(key)) { handled.Add(fileKey); Save(); continue; }
                     handled.Add(fileKey);
@@ -79,9 +80,10 @@ public sealed class BlipLinkOpener
                     catch { handled.Remove(key); handled.Remove(fileKey); throw; }
                     if (forward) continue;
                     // Persist the claim first: a failed/uncertain browser request must not replay every poll.
-                    try { await open(url); OpenedThisPass++; LastError = ""; }
-                    catch { LastError = "A received link could not open. Open its shortcut from Received files or Blip's download folder."; }
+                    try { await open(url); opened = true; OpenedThisPass++; LastError = ""; }
+                    catch { allOpened = false; LastError = "A received link could not open. Open its shortcut from Received files or Blip's download folder."; }
                 }
+                if (opened && allOpened) onOpened?.Invoke(transfer.Id);
             }
         }
         catch { LastError = "Received links could not be checked. Check the Blip download folder and local app-data access."; }
