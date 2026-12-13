@@ -6,7 +6,11 @@ On each computer that should hold transfers, turn on **Automatic handoff** in **
 
 Send from myDrive as usual. When a computer is offline, myDrive checks approved online computers and uses the first one that confirms support. If none responds, it sends directly. A relay keeps its waiting copy until Blip confirms delivery, then deletes that copy. Turning off handoff or revoking either approval pauses queued forwarding. Re-enable it to resume. Transfers already in progress can finish.
 
-The official Blip iPhone app and the phone share sheet send directly to the selected recipient. Another computer cannot collect a transfer addressed to an offline Mac. For a phone send, choose an online computer and forward the received item from myDrive to the Mac. The destination uses its existing browser switch and approval for the forwarding device to open completed HTTP/HTTPS links.
+### Forward iPhone links through Windows
+
+In Windows **Sender permissions**, enable **Receive files** for the phone and destination computer. Expand **Phone link handoff**, select the two exact devices, enable **Forward phone links** and save. This route works across Blip accounts. On the Mac, approve the Windows computer for receiving files and, if desired, opening links.
+
+Share a web link through the official iPhone Blip app and select the **Windows computer**. Leave myDrive running there. Windows queues new link-only transfers from the chosen phone and sends them when Blip reports that the selected computer is online. It removes its private shortcut copy after confirmation. The normal Blip download remains available. Files, mixed transfers and other devices keep their usual behavior. Disabling this route pauses its queue. Selecting the Mac directly in Blip bypasses Windows entirely.
 
 Waiting jobs survive reboot and resume when myDrive runs again. Send multiple files at once or queue separate sends over time. Folders keep their nested structure. Paste one web address per line to send up to 16 links together.
 

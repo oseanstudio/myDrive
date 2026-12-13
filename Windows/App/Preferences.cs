@@ -6,6 +6,8 @@ public sealed class Preferences
     public bool AutoInstallUpdates {get;set;}
     public bool BlipAutoOpenLinks {get;set;}=true;
     public bool BlipAutoConnectDesktop {get;set;}=true;
+    public BlipPhoneRoute? BlipPhoneRoute {get;set;}
+    public bool BlipPhoneHandoffEnabled {get;set;}
     public bool BlipRelayEnabled {get;set;}
     public bool BlipSeparateProfile {get;set;}
     public string BlipAutoOpenAccount {get;set;}="";

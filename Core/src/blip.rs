@@ -918,7 +918,7 @@ fn command(args: &Arguments) -> Result<Value> {
         _ => {}
     }
     let expected = match args.command.as_str() {
-        "activity" | "retry" | "cancel" | "publish-name" => {
+        "activity" | "retry" | "cancel" | "publish-name" | "send-owned" => {
             Some(input_value(None, 128, "sign_in_required")?)
         }
         _ => None,
@@ -950,6 +950,7 @@ fn client_command(
         "status" => snapshot.status,
         "devices" => json!({"ok": true, "devices": snapshot.devices}),
         "transfers" => json!({"ok": true, "transfers": snapshot.transfers}),
+        "send-owned" if authenticated && owner.is_some() => session.send(args, snapshot)?,
         "send" if authenticated => session.send(args, snapshot)?,
         "activity" if authenticated => activity::list(&snapshot)?,
         "retry" if authenticated => activity::retry(session, args, snapshot)?,

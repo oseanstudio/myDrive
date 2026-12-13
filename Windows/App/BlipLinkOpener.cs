@@ -37,7 +37,8 @@ public sealed class BlipLinkOpener
         File.WriteAllText(ledger + ".tmp", JsonSerializer.Serialize(handled));
         File.Move(ledger + ".tmp", ledger, true);
     }
-    public async Task ProcessAsync(BlipStatus status, IReadOnlyList<BlipTransfer> transfers, bool enabled, Func<BlipTransfer,bool>? permitted = null)
+    public async Task ProcessAsync(BlipStatus status, IReadOnlyList<BlipTransfer> transfers, bool enabled, Func<BlipTransfer,bool>? permitted = null,
+        BlipPhoneRoute? route = null, BlipPhoneHandoff? queue = null)
     {
         if (!status.Authenticated) return;
         await gate.WaitAsync();
@@ -48,7 +49,7 @@ public sealed class BlipLinkOpener
             string scope = Hash(status.UserId + ":" + status.DeviceId);
             var incoming = transfers.Where(t => t.Direction == "Incoming" && t.ConfirmedComplete && Guid.TryParseExact(t.Id, "D", out _)).ToList();
             // A fresh attachment is a baseline, not a reason to reopen transfer history.
-            if (session != scope || !enabled)
+            if (session != scope || (!enabled && route == null))
             {
                 bool changed = false;
                 foreach (var transfer in incoming) changed |= handled.Add(Hash(scope + ":skip:" + transfer.Id));
@@ -58,7 +59,8 @@ public sealed class BlipLinkOpener
             foreach (var transfer in incoming)
             {
                 if (handled.Contains(Hash(scope + ":skip:" + transfer.Id))) continue;
-                if (permitted?.Invoke(transfer) != true) { handled.Add(Hash(scope + ":skip:" + transfer.Id)); Save(); continue; }
+                bool forward = queue != null && route?.Matches(transfer) == true;
+                if (!forward && (!enabled || permitted?.Invoke(transfer) != true)) { handled.Add(Hash(scope + ":skip:" + transfer.Id)); Save(); continue; }
                 foreach (var file in transfer.LinkFiles.Take(256))
                 {
                     string fileKey = Hash(scope + ":file:" + transfer.Id + ":" + file);
@@ -69,8 +71,13 @@ public sealed class BlipLinkOpener
                     string key = Hash(scope + ":link:" + transfer.Id + ":" + url.AbsoluteUri);
                     if (!handled.Add(key)) { handled.Add(fileKey); Save(); continue; }
                     handled.Add(fileKey);
-                    try { Save(); }
+                    try
+                    {
+                        if (forward) queue!.Enqueue(route!, transfer, url);
+                        Save();
+                    }
                     catch { handled.Remove(key); handled.Remove(fileKey); throw; }
+                    if (forward) continue;
                     // Persist the claim first: a failed/uncertain browser request must not replay every poll.
                     try { await open(url); OpenedThisPass++; LastError = ""; }
                     catch { LastError = "A received link could not open. Open its shortcut from Received files or Blip's download folder."; }

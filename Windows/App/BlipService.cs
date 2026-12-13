@@ -68,7 +68,7 @@ public sealed class BlipService : IAsyncDisposable
         };
         info.ArgumentList.Add(fixture ? Path.Combine(bundle, "cli.mjs") : "--blip-engine"); info.ArgumentList.Add(command);
         info.ArgumentList.Add("--profile"); info.ArgumentList.Add(profile);
-        if (attachedSocket != null && command is "status" or "devices" or "transfers" or "poll" or "send" or "accept" or "accept-manual" or "search" or "activity" or "retry" or "cancel" or "publish-name")
+        if (attachedSocket != null && command is "status" or "devices" or "transfers" or "poll" or "send" or "send-owned" or "accept" or "accept-manual" or "search" or "activity" or "retry" or "cancel" or "publish-name")
         {
             if (fixture) { info.ArgumentList.Add("--socket"); info.ArgumentList.Add(attachedSocket); }
             else info.ArgumentList.Add("--desktop");
@@ -350,7 +350,7 @@ public sealed class BlipService : IAsyncDisposable
 
     private static List<BlipDevice> Destinations(JsonElement data, string field) =>
         data.TryGetProperty(field, out var rows) ? rows.Deserialize<List<BlipDevice>>() ?? [] : [];
-    public async Task<string> SendAsync(string peer, IReadOnlyList<string> files, CancellationToken token = default, string? requestId = null)
+    public async Task<string> SendAsync(string peer, IReadOnlyList<string> files, CancellationToken token = default, string? requestId = null, string? owner = null)
     {
         RequireRunning();
         if (!(peer.EndsWith(':') && Guid.TryParseExact(peer[..^1], "D", out _))) ValidatePeer(peer);
@@ -363,7 +363,7 @@ public sealed class BlipService : IAsyncDisposable
         }
         args.Add("--");
         args.AddRange(files.Select(Path.GetFullPath));
-        var response = await CommandAsync("send", args, token: token);
+        var response = await CommandAsync(owner == null ? "send" : "send-owned", args, owner ?? "", token);
         return response.GetProperty("transfer_id").GetString() ?? throw new IOException("Blip did not provide a transfer identifier. Refresh before retrying.");
     }
     public Task<JsonElement> ActivityAsync(string owner, CancellationToken token = default) =>

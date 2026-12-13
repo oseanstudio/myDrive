@@ -124,7 +124,7 @@ public sealed partial class MainWindow : Window
         healthTimer.Tick+=async(_,_)=>await MonitorSmb();
         if(!diagnosticMode)NetworkChange.NetworkAddressChanged+=OnSmbNetworkChanged;
         navigation.SelectedItem=navigation.MenuItems[0];
-        SetMode(compact);
+        if (diagnosticMode || !Environment.GetCommandLineArgs().Contains("--background")) SetMode(compact);
         if(!diagnosticMode){_=Initialize();StartSyncthingRefresh();StartBlipRefresh();StartUpdateChecks();StartCloudController();}
     }
     private void ToggleQuickMenu(){if(compact&&AppWindow.IsVisible){AppWindow.Hide();return;}OpenQuickMenu();}

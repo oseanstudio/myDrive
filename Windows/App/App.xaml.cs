@@ -19,7 +19,8 @@ public partial class App : Application
         var viewportDiagnostic=Array.IndexOf(commandLine,"--diagnose-sync-viewport");
         bool diagnostics=files==null&&(diagnostic>=0||blipDiagnostic>=0||viewportDiagnostic>=0);
         if(!diagnostics){instance=new SingleInstance();if(!instance.IsPrimary){_=RedirectAndExit(files);return;}}
-        window = new MainWindow(diagnostics); window.Activate();
+        window = new MainWindow(diagnostics);
+        if (!commandLine.Contains("--background")) window.Activate();
         if(files!=null)_=window.SendFromFileManager(files);
         else if(commandLine.Contains("--transfers"))window.OpenTransfers();
         instance?.Listen(

@@ -10,6 +10,8 @@ public sealed partial class MainWindow
 {
     private readonly BlipService blip = new(BlipService.BundleDirectory, BlipService.DefaultRuntimeDirectory, Path.Combine(CoreBridge.DataDir, "Blip"));
     private System.Threading.Timer? blipTimer;
+    private readonly BlipPhoneHandoff phoneHandoff = new(Path.Combine(CoreBridge.DataDir, "Blip", "phone-links"));
+    private int waitingPhoneLinks;
     private BlipLinkOpener? blipLinks;
     private BlipLinkOpener LinkOpener => System.Threading.LazyInitializer.EnsureInitialized(ref blipLinks, () => new(Path.Combine(CoreBridge.DataDir, "Blip", "opened-links.json")));
     private BlipSnapshot? blipSnapshot;
@@ -157,7 +159,24 @@ public sealed partial class MainWindow
                             DispatcherQueue.TryEnqueue(()=>{UpdateIncomingBlip(request,true);ShowIncomingFailure(request.Id,error.Message);});
                         }
                     }
-                await LinkOpener.ProcessAsync(snapshot.Status, snapshot.Transfers, Preferences.Current.BlipAutoOpenLinks, AllowedLinkSender).ConfigureAwait(false);
+                var prefs = Preferences.Current;
+                var route = prefs.BlipPhoneRoute;
+                bool forwarding = prefs.BlipPhoneHandoffEnabled && route?.Approved(snapshot.Status, prefs) == true;
+                await LinkOpener.ProcessAsync(snapshot.Status, snapshot.Transfers, prefs.BlipAutoOpenLinks,
+                    AllowedLinkSender, forwarding ? route : null, phoneHandoff).ConfigureAwait(false);
+                waitingPhoneLinks = 0;
+                if (route != null && route.Owner.Equals(owner, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        waitingPhoneLinks = await phoneHandoff.Tick(freshSnapshot, route, forwarding, async (id, path) =>
+                        {
+                            if (prefs.BlipPhoneRoute == route && prefs.BlipPhoneHandoffEnabled && route.Approved(snapshot.Status, prefs))
+                                await blip.SendAsync(route.Target, [path], timeout.Token, id, owner).ConfigureAwait(false);
+                        }).ConfigureAwait(false);
+                    }
+                    catch (Exception) { blipFailure = "Link handoff is waiting. Check Blip and the destination device."; }
+                }
                 if(LinkOpener.LastError.Length>0)blipFailure=LinkOpener.LastError;
             }
             else blipFailure = blip.LastError;
@@ -180,7 +199,7 @@ public sealed partial class MainWindow
                 var snapshot = blipSnapshot;
                 string signature = System.Text.Json.JsonSerializer.Serialize(new {
                     running = BlipRunning, blipFailure, status = snapshot?.Status, devices = snapshot?.Devices, people = snapshot?.People,
-                    transfers = snapshot?.Transfers.Where(t => t.IsLive || t.Direction == "Incoming" && t.HasError), blipRelayWaiting, blipRelayQueued,
+                    transfers = snapshot?.Transfers.Where(t => t.IsLive || t.Direction == "Incoming" && t.HasError), blipRelayWaiting, blipRelayQueued, waitingPhoneLinks,
                 });
                 DispatcherQueue.TryEnqueue(() =>
                 {
@@ -214,6 +233,8 @@ public sealed partial class MainWindow
         if (!running) page.Children.Add(QuickButton("Connect…", () => _ = ChooseBlipConnection(), true));
         else if (!signedIn && !BlipDesktop)
             page.Children.Add(QuickButton(blipSnapshot?.Status.Registration == "CODE_SENT" ? "Enter code…" : "Connect Blip…", () => _ = ConnectBlip()));
+        if (signedIn && waitingPhoneLinks > 0)
+            page.Children.Add(QuickText($"Links waiting for handoff: {waitingPhoneLinks}", 12));
         RenderBlipRecipients();
         if (!blip.RuntimeAvailable && !diagnosticMode) page.Children.Add(Card(Text("The myDrive Blip helper is missing. Reinstall myDrive.", 12)));
         string failure = blipFailure.Length > 0 ? blipFailure : blip.LastError;
@@ -448,6 +469,33 @@ public sealed partial class MainWindow
                     ? d.Account.Equals(sender.Account, StringComparison.OrdinalIgnoreCase)
                     : d.Peer.Equals(sender.Peer, StringComparison.OrdinalIgnoreCase))))
             .DistinctBy(d => d.Peer, StringComparer.OrdinalIgnoreCase).ToList();
+        var savedRoute = Preferences.Current.BlipPhoneRoute;
+        if (savedRoute?.Owner != BlipOwner) savedRoute = null;
+        ComboBox DevicePicker(string prompt, string? selected, Func<BlipDevice, bool> eligible)
+        {
+            var picker = new ComboBox { PlaceholderText = prompt, HorizontalAlignment = HorizontalAlignment.Stretch };
+            AutomationProperties.SetName(picker, prompt);
+            foreach (var device in devices.Where(d => eligible(d) || d.Peer == selected))
+            {
+                var item = new ComboBoxItem { Content = BlipDeviceName(device) + " (" + device.Peer[^6..] + ")", Tag = device.Peer };
+                picker.Items.Add(item);
+                if (device.Peer == selected) picker.SelectedItem = item;
+            }
+            return picker;
+        }
+        var source = DevicePicker("From phone", savedRoute?.Source, d => d.Kind is "Phone" or "Tablet");
+        var target = DevicePicker("To computer", savedRoute?.Target, d => d.CanRelay);
+        var forward = new CheckBox { Content = "Forward phone links", IsChecked = savedRoute != null && Preferences.Current.BlipPhoneHandoffEnabled };
+        if (sender == null)
+        {
+            var fields = new StackPanel { Spacing = 4 };
+            fields.Children.Add(forward);
+            fields.Children.Add(source);
+            fields.Children.Add(target);
+            fields.Children.Add(Text("Send links to this PC in Blip. Enable Receive files for both devices. Files and mixed transfers stay here.", 11));
+            content.Children.Add(new Expander { Header = "Phone link handoff", Content = fields,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
+        }
         foreach (var device in devices.OrderBy(d => d.History).ThenBy(d => d.ContactName).ThenBy(BlipDeviceName))
         {
             string name = BlipDeviceName(device);
@@ -510,6 +558,12 @@ public sealed partial class MainWindow
             var reviewed = choices.Select(choice => choice.Peer).ToHashSet(StringComparer.OrdinalIgnoreCase);
             List<string> Merge(IEnumerable<string> previous, IEnumerable<string> selected) =>
                 (same ? previous.Where(peer => !reviewed.Contains(peer)) : Enumerable.Empty<string>()).Concat(selected).ToList();
+            if (sender == null)
+            {
+                if (source.SelectedItem is ComboBoxItem { Tag: string from } && target.SelectedItem is ComboBoxItem { Tag: string to })
+                    Preferences.Current.BlipPhoneRoute = new(BlipOwner, from, to);
+                Preferences.Current.BlipPhoneHandoffEnabled = forward.IsChecked == true && source.SelectedItem != null && target.SelectedItem != null;
+            }
             Preferences.Current.BlipRelayEnabled = handoff.IsOn;
             Interlocked.Exchange(ref nextRelayDiscovery, 0);
             Preferences.Current.BlipAutoOpenAccount=account;
