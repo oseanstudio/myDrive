@@ -2,9 +2,11 @@
 
 ## Offline delivery between your devices
 
-On current Windows and Mac builds, choose your destination in Send or Paste and Send as usual. If a desktop or laptop on your account is offline, myDrive checks other online desktops and laptops on the same account for relay support. A compatible relay stores the transfer and forwards it when the destination comes online. It removes its waiting copy only after Blip confirms delivery. Keep myDrive running on the relay. If no online candidate confirms support, myDrive sends directly.
+On each computer that should hold transfers, turn on **Automatic handoff** in **Sender permissions**. It starts off. Enable **Receive files** for both the sending device and destination on that computer. On the sending computer, enable **Receive files** for the destination and each relay you trust. All three devices must use the same Blip account. Keep myDrive running on the relay.
 
-Each participating computer needs the relay-capable myDrive build. Phones using the Blip share sheet and transfers sent from the official Blip app use their existing transfer flow. The destination uses its existing browser switch and approval for the forwarding device to open completed HTTP/HTTPS links. Relay control traffic never opens a file.
+Send from myDrive as usual. When a computer is offline, myDrive checks approved online computers and uses the first one that confirms support. If none responds, it sends directly. A relay keeps its waiting copy until Blip confirms delivery, then deletes that copy. Turning off handoff or revoking either approval pauses queued forwarding. Re-enable it to resume. Transfers already in progress can finish.
+
+The official Blip iPhone app and the phone share sheet send directly to the selected recipient. Another computer cannot collect a transfer addressed to an offline Mac. For a phone send, choose an online computer and forward the received item from myDrive to the Mac. The destination uses its existing browser switch and approval for the forwarding device to open completed HTTP/HTTPS links.
 
 Waiting jobs survive reboot and resume when myDrive runs again. Send multiple files at once or queue separate sends over time. Folders keep their nested structure. Paste one web address per line to send up to 16 links together.
 
@@ -28,7 +30,7 @@ After login, Blip manages its own account tokens and local logs in its separate 
 
 In **Blip**, type a name, email address, or device name in **Find people & devices**. Contacts and devices appear as you type. Press Enter to search immediately. Click a device to choose files for that destination. To archive a recipient, open its gear menu and choose **Remove**. Use **Restore** in Archived to bring it back.
 
-In **Blip**, choose **Senders…** on Windows or expand **Sender permissions** on Mac. Device rows show registered names when Blip supplies them, and a device type otherwise. Use the pencil to set a local nickname. Approvals remain tied to the exact device and account.
+In **Blip**, choose **Senders…** on Windows or expand **Sender permissions** on Mac. Each device has one row. The name combines the Blip contact and the device name or saved nickname. An unnamed device shows a short identifier until a name is available. Use the pencil to give it a local name. Choose **Ask** or the enabled action count to manage file, link and clipboard permissions. Approvals remain tied to the exact device and account.
 
 An outgoing transfer has a **Cancel** button in Send. You can also cancel locally queued relay transfers before myDrive starts sending the payload. Transfers already held by another device remain with that device.
 

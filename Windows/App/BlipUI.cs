@@ -430,61 +430,77 @@ public sealed partial class MainWindow
         var snapshot=blipSnapshot;if(snapshot?.Status.Authenticated!=true)return;
         var account=snapshot.Status.UserId;bool same=Preferences.Current.BlipAutoOpenAccount.Equals(account,StringComparison.OrdinalIgnoreCase);
         var content=new StackPanel{Spacing=7,MaxWidth=compact?274:460};
-        content.Children.Add(QuickText("Automatic actions", 12, true));
-        var choices=new List<(string Peer,CheckBox Files,CheckBox Links,CheckBox Copy,TextBox Name,string Initial)>();
+        var handoff = new ToggleSwitch { Header = "Automatic handoff", IsOn = same && Preferences.Current.BlipRelayEnabled };
+        if (sender == null)
+        {
+            content.Children.Add(handoff);
+            content.Children.Add(Text("Relay myDrive sends between your devices with Receive files enabled. Turning this off pauses forwarding.", 11));
+        }
+        var choices=new List<(string Peer,ToggleMenuFlyoutItem Files,ToggleMenuFlyoutItem Links,ToggleMenuFlyoutItem Copy,TextBox Name,string Initial)>();
+        var approvedPeers = same ? Preferences.Current.BlipAutoOpenPeers.Concat(Preferences.Current.BlipAutoReceivePeers)
+            .Concat(Preferences.Current.BlipAutoClipboardPeers).ToHashSet(StringComparer.OrdinalIgnoreCase) : new HashSet<string>();
         var candidates = BlipTrustPolicy.ExactPeer(sender?.Peer) ? snapshot.Devices.Append(sender!) : snapshot.Devices;
         var devices = candidates.Where(d => BlipTrustPolicy.ExactPeer(d.Peer) &&
                 !d.Peer.Equals(account + ":" + snapshot.Status.DeviceId, StringComparison.OrdinalIgnoreCase) &&
+                (sender != null || (!d.History && !IsRecipientArchived(BlipOwner, d.Peer)) || approvedPeers.Contains(d.Peer)
+                    || snapshot.Transfers.Any(t => t.Direction == "Incoming" && t.IsLive && t.Peer.Equals(d.Peer, StringComparison.OrdinalIgnoreCase))) &&
                 (sender == null || (sender.IsPerson
                     ? d.Account.Equals(sender.Account, StringComparison.OrdinalIgnoreCase)
                     : d.Peer.Equals(sender.Peer, StringComparison.OrdinalIgnoreCase))))
             .DistinctBy(d => d.Peer, StringComparer.OrdinalIgnoreCase).ToList();
-        foreach(var group in devices.GroupBy(d=>d.Peer.Split(':')[0],StringComparer.OrdinalIgnoreCase)) {
-            string person = group.Key.Equals(account, StringComparison.OrdinalIgnoreCase)
-                ? "Your devices"
-                : BlipPersonName(group.First(), group.Key) ?? "Previous sender";
-            var heading = QuickText(person, 13, true);
-            ToolTipService.SetToolTip(heading, person);
-            if (sender == null) content.Children.Add(heading);
-            foreach(var device in group.OrderBy(d=>d.Name).ThenBy(d=>d.Peer)) {
-                string name = BlipDeviceName(device);
-                var deviceCard = new StackPanel { Spacing = 3 };
-                var label = new TextBox { Text = name, FontSize = 12, MinHeight = 28,
-                    Padding = new Thickness(5, 3, 5, 3), MaxLength = 80, Visibility = Visibility.Collapsed };
-                AutomationProperties.SetName(label, "Device name for " + name);
-                var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-                var title = QuickText(name, 12, true);
-                title.MaxWidth = compact ? 204 : 374;
-                nameRow.Children.Add(title);
-                nameRow.Children.Add(QuickIcon("\uE70F", "Rename " + name, () =>
-                {
-                    label.Visibility = Visibility.Visible;
-                    label.Focus(FocusState.Programmatic);
-                    label.SelectAll();
-                }));
-                label.TextChanged += (_, _) => title.Text = string.IsNullOrWhiteSpace(label.Text) ? name : label.Text;
-                deviceCard.Children.Add(nameRow);
-                deviceCard.Children.Add(QuickText(BlipDeviceDetail(device), 11));
-                deviceCard.Children.Add(label);
-                var permissions = new StackPanel { Spacing = 1 };
-                var files = new CheckBox { Content = "Receive files", FontSize = 11, MinWidth = 0, MinHeight = 28,
-                    IsChecked = same && Preferences.Current.BlipAutoReceivePeers.Contains(device.Peer, StringComparer.OrdinalIgnoreCase) };
-                var links = new CheckBox { Content = "Open links", FontSize = 11, MinWidth = 0, MinHeight = 28,
-                    IsChecked = same && Preferences.Current.BlipAutoOpenPeers.Contains(device.Peer, StringComparer.OrdinalIgnoreCase) };
-                var copy = new CheckBox { Content = "Copy to clipboard", FontSize = 11, MinWidth = 0, MinHeight = 28,
-                    IsChecked = same && Preferences.Current.BlipAutoClipboardPeers.Contains(device.Peer, StringComparer.OrdinalIgnoreCase) };
-                ToolTipService.SetToolTip(copy, "Copy transfers myDrive accepts automatically from this device");
-                AutomationProperties.SetName(files, "Receive files from " + name);
-                AutomationProperties.SetName(links, "Open links from " + name);
-                AutomationProperties.SetName(copy, "Copy to clipboard from " + name);
-                permissions.Children.Add(files);
-                permissions.Children.Add(links);
-                permissions.Children.Add(copy);
-                deviceCard.Children.Add(permissions);
-                content.Children.Add(new Border { Child = deviceCard, Padding = new Thickness(7), CornerRadius = new CornerRadius(6),
-                    BorderThickness = new Thickness(1), BorderBrush = Brush("DividerStrokeColorDefaultBrush") });
-                choices.Add((device.Peer, files, links, copy, label, name));
+        foreach (var device in devices.OrderBy(d => d.History).ThenBy(d => d.ContactName).ThenBy(BlipDeviceName))
+        {
+            string name = BlipDeviceName(device);
+            if (name is "Desktop" or "Laptop" or "Phone" or "Tablet" or "Device" or "Previous device" or "")
+                name = device.HasRegisteredName && device.Name != name ? device.Name : "Unnamed " + device.Peer[^6..];
+            var person = BlipPersonName(device, device.Account);
+            string Caption(string value) => string.IsNullOrWhiteSpace(person) || person.Equals(value, StringComparison.OrdinalIgnoreCase)
+                ? value : person + " \u00b7 " + value;
+            var row = new Grid { ColumnSpacing = 3 };
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var title = QuickText(Caption(name), 12, true);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTipService.SetToolTip(title, Caption(name) + "\n" + BlipDeviceDetail(device) + " \u00b7 " + device.Peer[^6..]);
+            row.Children.Add(title);
+            var label = new TextBox { Text = name, FontSize = 12, MinWidth = 0, MinHeight = 28,
+                Padding = new Thickness(4), MaxLength = 80, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetName(label, "Device name for " + name);
+            row.Children.Add(label);
+            var rename = QuickIcon("\uE70F", "Rename " + name, () =>
+            {
+                title.Visibility = Visibility.Collapsed;
+                label.Visibility = Visibility.Visible;
+                label.Focus(FocusState.Programmatic);
+                label.SelectAll();
+            });
+            Grid.SetColumn(rename, 1);
+            row.Children.Add(rename);
+            var menu = new MenuFlyout();
+            ToggleMenuFlyoutItem Rule(string text, List<string> peers)
+            {
+                var item = new ToggleMenuFlyoutItem { Text = text, IsChecked = same && peers.Contains(device.Peer, StringComparer.OrdinalIgnoreCase) };
+                menu.Items.Add(item);
+                return item;
             }
+            var files = Rule("Receive files", Preferences.Current.BlipAutoReceivePeers);
+            var links = Rule("Open links", Preferences.Current.BlipAutoOpenPeers);
+            var copy = Rule("Copy to clipboard", Preferences.Current.BlipAutoClipboardPeers);
+            var actions = new Button { Flyout = menu, FontSize = 11, Padding = new Thickness(6, 3, 6, 3), MinWidth = 0 };
+            void Summary()
+            {
+                var count = menu.Items.OfType<ToggleMenuFlyoutItem>().Count(item => item.IsChecked);
+                actions.Content = count == 0 ? "Ask \u25be" : $"{count} on \u25be";
+                AutomationProperties.SetName(actions, $"Permissions for {Caption(name)}, {count} enabled");
+            }
+            Summary();
+            menu.Closed += (_, _) => Summary();
+            Grid.SetColumn(actions, 2);
+            row.Children.Add(actions);
+            content.Children.Add(row);
+            choices.Add((device.Peer, files, links, copy, label, name));
         }
         if(choices.Count==0)content.Children.Add(Text("No senders available yet.",12));
         var dialog=new ContentDialog{XamlRoot=root.XamlRoot,Title=sender == null ? "Sender permissions" : BlipDeviceCaption(sender),Content=new ScrollViewer{Content=content,MaxHeight=compact?235:440},PrimaryButtonText="Save",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
@@ -494,6 +510,8 @@ public sealed partial class MainWindow
             var reviewed = choices.Select(choice => choice.Peer).ToHashSet(StringComparer.OrdinalIgnoreCase);
             List<string> Merge(IEnumerable<string> previous, IEnumerable<string> selected) =>
                 (same ? previous.Where(peer => !reviewed.Contains(peer)) : Enumerable.Empty<string>()).Concat(selected).ToList();
+            Preferences.Current.BlipRelayEnabled = handoff.IsOn;
+            Interlocked.Exchange(ref nextRelayDiscovery, 0);
             Preferences.Current.BlipAutoOpenAccount=account;
             Preferences.Current.BlipAutoOpenPeers=Merge(Preferences.Current.BlipAutoOpenPeers, choices.Where(c=>c.Links.IsChecked==true).Select(c=>c.Peer));
             Preferences.Current.BlipAutoReceivePeers=Merge(Preferences.Current.BlipAutoReceivePeers, choices.Where(c=>c.Files.IsChecked==true).Select(c=>c.Peer));

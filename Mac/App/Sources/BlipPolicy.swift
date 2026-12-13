@@ -129,6 +129,7 @@ enum BlipReceivedPath {
 struct BlipPolicy: Codable {
     var account = ""
     var peers: Set<String> = []
+    var relayEnabled = false
     var files: Set<String> = []
     var clipboard: Set<String> = []
     init(account: String = "", peers: Set<String> = [], files: Set<String> = [], clipboard: Set<String> = []) {
@@ -137,9 +138,10 @@ struct BlipPolicy: Codable {
         self.files = files
         self.clipboard = clipboard
     }
-    enum CodingKeys: String, CodingKey { case account, peers, files, clipboard }
+    enum CodingKeys: String, CodingKey { case account, peers, files, clipboard, relayEnabled }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        relayEnabled = try values.decodeIfPresent(Bool.self, forKey: .relayEnabled) ?? false
         account = try values.decodeIfPresent(String.self, forKey: .account) ?? ""
         peers = try values.decodeIfPresent(Set<String>.self, forKey: .peers) ?? []
         files = try values.decodeIfPresent(Set<String>.self, forKey: .files) ?? []
@@ -174,6 +176,7 @@ final class BlipContactStore {
         guard UUID(uuidString:account) != nil else {return []};let key=account.lowercased(),encoder=JSONEncoder();encoder.outputFormatting = .sortedKeys;let before=try encoder.encode(accounts)
         var known:[String:BlipPeer]=[:]
         for peer in accounts[key] ?? [] where BlipPolicy.exactPeer(peer.peer) {known[peer.peer.lowercased()]=peer}
+        for key in Array(known.keys) { known[key]?.history = true; known[key]?.online = nil }
         for peer in peers where BlipPolicy.exactPeer(peer.peer) {
             let old=known[peer.peer.lowercased()]
             var updated = peer

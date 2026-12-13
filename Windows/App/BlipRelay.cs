@@ -18,6 +18,13 @@ public sealed partial class MainWindow
     private static bool SameBlipAccount(string peer, string account) =>
         BlipTrustPolicy.ExactPeer(peer) && peer.Split(':')[0].Equals(account, StringComparison.OrdinalIgnoreCase);
 
+    private string[] RelayApprovals(string account)
+    {
+        lock (blipPolicyGate)
+            return Preferences.Current.BlipAutoOpenAccount.Equals(account, StringComparison.OrdinalIgnoreCase)
+                ? Preferences.Current.BlipAutoReceivePeers.Where(p => SameBlipAccount(p, account)).ToArray() : [];
+    }
+
     private async Task<bool> TryQueueRelay(BlipDevice target, IReadOnlyList<string> paths, CancellationToken token)
     {
         var snapshot = blipSnapshot;
@@ -27,8 +34,10 @@ public sealed partial class MainWindow
         var fresh = await blip.PollAsync(token);
         if (!fresh.Status.Authenticated || fresh.Status.UserId + ":" + fresh.Status.DeviceId != own) return false;
         if (fresh.Devices.FirstOrDefault(d => !d.History && d.Peer == target.Peer)?.Online != false) return false;
+        var approved = RelayApprovals(fresh.Status.UserId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!approved.Contains(target.Peer)) return false;
         var relays = fresh.Devices.Where(d => !d.History && d.CanRelay && d.Online == true &&
-            SameBlipAccount(d.Peer, fresh.Status.UserId) &&
+            approved.Contains(d.Peer) &&
             !d.Peer.Equals(own, StringComparison.OrdinalIgnoreCase) &&
             !d.Peer.Equals(target.Peer, StringComparison.OrdinalIgnoreCase)).Select(d => d.Peer).Distinct().ToList();
         if (relays.Count == 0) return false;
@@ -59,6 +68,7 @@ public sealed partial class MainWindow
             now < Interlocked.Read(ref nextRelayDiscovery)) return;
         var data = await CoreBridge.Call(new { action = "relay.tick", data_dir = CoreBridge.DataDir,
             payload = new { @self = own, inbox = blip.DownloadsDirectory, previous_inboxes = previousBlipDownloadFolders, downloads = status.DownloadsDirectory,
+                relay_enabled = Preferences.Current.BlipRelayEnabled, approved = RelayApprovals(status.UserId),
                 devices = snapshot.Devices, transfers = snapshot.Transfers } }, token);
         relayTransportState = states;
         Interlocked.Exchange(ref nextRelayDiscovery, now + 30_000);

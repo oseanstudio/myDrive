@@ -486,6 +486,7 @@ public sealed partial class MainWindow
                     {
                         if (!preferences.BlipAutoOpenAccount.Equals(account, StringComparison.OrdinalIgnoreCase))
                         {
+                            preferences.BlipRelayEnabled = false;
                             preferences.BlipAutoOpenAccount = account;
                             preferences.BlipAutoReceivePeers = [];
                             preferences.BlipAutoClipboardPeers = [];

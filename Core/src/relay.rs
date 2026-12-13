@@ -154,6 +154,10 @@ struct Snapshot {
     previous_inboxes: Vec<PathBuf>,
     #[serde(default)]
     downloads: Option<PathBuf>,
+    #[serde(default)]
+    relay_enabled: bool,
+    #[serde(default)]
+    approved: Vec<String>,
     devices: Vec<Device>,
     transfers: Vec<Transfer>,
 }
@@ -494,6 +498,12 @@ fn owned_packet(req: &Snapshot, transfer: &Transfer, packet: &Packet) -> Result<
     Ok(Some(expected))
 }
 
+impl Snapshot {
+    fn approved(&self, peer: &str) -> bool {
+        self.approved.iter().any(|p| eq(p, peer))
+    }
+}
+
 fn receive(
     req: &Snapshot,
     root: &Path,
@@ -521,6 +531,14 @@ fn receive(
             || packet.kind == "data" && eq(device, &packet.target) && delivered.exists()
         {
             continue;
+        }
+        // Only advertise storage for approved endpoints. Check completed
+        // packets too, since the native app may have accepted them already.
+        if packet.kind == "probe" || packet.kind == "data" && !eq(device, &packet.target) {
+            let target = format!("{account}:{}", packet.target);
+            if !req.relay_enabled || !req.approved(&t.peer) || !req.approved(&target) {
+                continue;
+            }
         }
         let authoritative = match packet.kind.as_str() {
             "probe" => {
@@ -682,13 +700,22 @@ fn advance(req: &Snapshot, root: &Path, data: &Path) -> Result<Option<Action>> {
         } else {
             &target
         };
+        // A user may revoke approval while a probe is outstanding. Never
+        // dispatch the payload to a revoked relay, even on a later restart.
+        if (job.phase == "probe" || job.phase == "handoff" && job.dispatched.is_empty())
+            && (!req.approved(&relay) || !req.approved(&target))
+        {
+            job.phase = "direct".into();
+            job.dispatched.clear();
+            put(&record, &job)?;
+        }
         if job.phase == "probe" {
             if online(req, &target) || now().saturating_sub(job.since) >= PROBE_WINDOW {
                 if !online(req, &target) {
                     if let Some(index) = job
                         .alternatives
                         .iter()
-                        .position(|candidate| online(req, candidate))
+                        .position(|candidate| req.approved(candidate) && online(req, candidate))
                     {
                         job.relay = job.alternatives.remove(index);
                         job.dispatched.clear();
@@ -758,6 +785,13 @@ fn advance(req: &Snapshot, root: &Path, data: &Path) -> Result<Option<Action>> {
                 job.since = now().saturating_add(30);
                 put(&record, &job)?;
             }
+            continue;
+        }
+        // Preserve queued payloads while paused. Already confirmed deliveries
+        // above can still clean up their private staging directory.
+        if job.phase == "forward"
+            && (!req.relay_enabled || !req.approved(&relay) || !req.approved(&target))
+        {
             continue;
         }
         if job.phase == "forward" && !job.custody {
@@ -833,7 +867,7 @@ mod tests {
             .into_iter()
             .map(|d| json!({"peer":peer(d), "online":up.contains(&d)}))
             .collect();
-        run("tick", &json!({"self":peer(who), "inbox":inbox, "previous_inboxes":previous_inboxes, "downloads":root.join("stock-downloads"), "devices":devices, "transfers":transfers}), root).unwrap()
+        run("tick", &json!({"self":peer(who), "relay_enabled":true, "approved":[peer(A),peer(B),peer(C)], "inbox":inbox, "previous_inboxes":previous_inboxes, "downloads":root.join("stock-downloads"), "devices":devices, "transfers":transfers}), root).unwrap()
     }
 
     fn transfer(
@@ -980,6 +1014,14 @@ mod tests {
 
         // A is now offline. Each tick reloads the journal from disk.
         assert!(tick(&relay, B, &[B], vec![])["command"].is_null());
+        let mut paused = json!({"self":peer(B), "inbox":relay.join("inbox"),
+            "devices":[{"peer":peer(C), "online":true}], "transfers":[],
+            "approved":[peer(A),peer(C)], "relay_enabled":false});
+        assert!(run("tick", &paused, &relay).unwrap()["command"].is_null());
+        paused["relay_enabled"] = json!(true);
+        paused["approved"] = json!([peer(A)]);
+        assert!(run("tick", &paused, &relay).unwrap()["command"].is_null());
+        assert!(held.is_dir());
         let forward = tick(&relay, B, &[B, C], vec![])["command"].clone();
         assert_eq!(forward["peer"], peer(C));
         let incoming = arrive(&target, C, B, &forward, &[B, C]);
@@ -1037,6 +1079,21 @@ mod tests {
         )
         .unwrap();
         let probe = tick(&origin, A, &[A, B], vec![])["command"].clone();
+        let invitation = transfer(&probe, peer(A), "Incoming", "Invited", None);
+        let mut policy = json!({"self":peer(B), "inbox":base.join("inbox"), "devices":[],
+            "transfers":[invitation], "approved":[peer(A),peer(C)]});
+        let relay = base.join("relay");
+        assert!(run("tick", &policy, &relay).unwrap()["command"].is_null());
+        policy["relay_enabled"] = json!(true);
+        for approvals in [vec![peer(A)], vec![peer(C)], vec![]] {
+            policy["approved"] = json!(approvals);
+            assert!(run("tick", &policy, &relay).unwrap()["command"].is_null());
+        }
+        policy["approved"] = json!([peer(A), peer(C)]);
+        assert_eq!(
+            run("tick", &policy, &relay).unwrap()["command"]["action"],
+            "accept"
+        );
         let remote = peer(A).replace(ACCOUNT, "22222222-2222-4222-8222-222222222222");
         let foreign = transfer(&probe, remote, "Incoming", "Invited", None);
         assert!(tick(&base.join("relay"), B, &[A, B], vec![foreign])["command"].is_null());

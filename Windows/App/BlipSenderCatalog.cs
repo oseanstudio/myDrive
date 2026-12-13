@@ -18,6 +18,7 @@ public sealed class BlipSenderCatalog
         string account=status.UserId.ToLowerInvariant(),self=account+":"+status.DeviceId.ToLowerInvariant();
         var before=JsonSerializer.Serialize(accounts);
         var peers=(accounts.GetValueOrDefault(account)??new()).Where(d=>BlipTrustPolicy.ExactPeer(d.Peer)).DistinctBy(d=>d.Peer,StringComparer.OrdinalIgnoreCase).ToDictionary(d=>d.Peer,d=>d,StringComparer.OrdinalIgnoreCase);
+        foreach (var cached in peers.Values) { cached.History = true; cached.Online = null; }
         foreach(var device in devices.Where(d=>BlipTrustPolicy.ExactPeer(d.Peer))) {
             if (peers.TryGetValue(device.Peer, out var saved)) {
                 device.Nickname = saved.Nickname;

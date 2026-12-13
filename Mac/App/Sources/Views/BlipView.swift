@@ -502,7 +502,12 @@ struct BlipSenderPermissionsView: View {
         return roster.filter { device in
             let peer = device.peer.lowercased()
             guard BlipPolicy.exactPeer(peer), peer != receiver.recipientOwner.lowercased(), seen.insert(peer).inserted else { return false }
-            guard let sender = sender?.lowercased() else { return true }
+            guard let sender = sender?.lowercased() else {
+                return (device.history != true && !receiver.isArchived(device))
+                    || receiver.isTrusted(device, for: \.files) || receiver.isTrusted(device, for: \.peers)
+                    || receiver.isTrusted(device, for: \.clipboard)
+                    || receiver.transfers.contains { $0.peer.lowercased() == peer && $0.direction == "Incoming" && $0.isLive }
+            }
             return BlipPolicy.exactPeer(sender) ? peer == sender :
                 peer.split(separator: ":").first.map(String.init) == sender.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
         }
@@ -510,19 +515,14 @@ struct BlipSenderPermissionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Automatic actions").font(.system(size: 12, weight: .semibold))
-            let groups = Dictionary(grouping: knownDevices) { $0.peer.split(separator: ":").first?.lowercased() ?? "" }
-            ForEach(groups.keys.sorted(), id: \.self) { user in
-                let devices = (groups[user] ?? []).sorted {
-                    let order = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
-                    return order == .orderedSame ? $0.peer < $1.peer : order == .orderedAscending
-                }
-                let person = user == receiver.account.lowercased() ? "Your devices"
-                    : devices.compactMap(\.contactName).first { !$0.isEmpty } ?? "Previous sender"
-                if sender == nil { Text(person).font(.system(size: 12, weight: .semibold)).lineLimit(1).help(person) }
-                ForEach(devices) { peer in devicePermissions(peer) }
+            if sender == nil {
+                Toggle("Automatic handoff", isOn: Binding(get: { receiver.relayEnabled }, set: receiver.setRelayEnabled))
+                    .toggleStyle(.switch).disabled(receiver.account.isEmpty)
+                Text("Relay myDrive sends between your devices with Receive files enabled. Turning this off pauses forwarding.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if groups.isEmpty {
+            ForEach(knownDevices) { peer in devicePermissions(peer) }
+            if knownDevices.isEmpty {
                 Text(sender == nil ? "Devices appear after Blip connects." : "No known devices for this sender yet.")
                     .foregroundStyle(.secondary)
             }
@@ -530,25 +530,25 @@ struct BlipSenderPermissionsView: View {
     }
 
     private func devicePermissions(_ peer: BlipPeer) -> some View {
-        let name = receiver.deviceName(peer)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(name).font(.system(size: 12, weight: .medium))
-                    .lineLimit(1).truncationMode(.middle).help(name)
-                Spacer(minLength: 4)
-                Button { receiver.rename(peer) } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.borderless).help("Rename device")
-                    .accessibilityLabel("Rename " + name)
-            }
-            VStack(alignment: .leading, spacing: 3) {
+        let raw = receiver.deviceName(peer)
+        let unnamed = ["", "Device", "Desktop", "Laptop", "Phone", "Tablet", "Previous device"].contains(raw)
+        let device = unnamed ? "Unnamed " + String(peer.peer.suffix(6)) : raw
+        let person = receiver.personName(peer) ?? ""
+        let name = person.isEmpty || person == device ? device : person + " \u{00b7} " + device
+        let count = [receiver.isTrusted(peer, for: \.files), receiver.isTrusted(peer, for: \.peers),
+                     receiver.isTrusted(peer, for: \.clipboard)].filter { $0 }.count
+        return HStack(spacing: 6) {
+            Text(name).lineLimit(1).truncationMode(.middle)
+                .help(name + " " + receiver.deviceAvailability(peer) + " " + String(peer.peer.suffix(6)))
+            Spacer(minLength: 2)
+            Button { receiver.rename(peer) } label: { Image(systemName: "pencil") }
+                .buttonStyle(.borderless).accessibilityLabel("Rename " + name)
+            Menu(count == 0 ? "Ask" : "\(count) on") {
                 permission("Receive files", for: peer, rule: \.files)
                 permission("Open links", for: peer, rule: \.peers)
                 permission("Copy to clipboard", for: peer, rule: \.clipboard)
-                    .help("Copy transfers myDrive accepts automatically from this device")
-            }.toggleStyle(.checkbox)
+            }.fixedSize().accessibilityLabel("Permissions for " + name)
         }
-        .padding(8)
-        .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func permission(_ label: String, for peer: BlipPeer, rule: WritableKeyPath<BlipPolicy, Set<String>>) -> some View {

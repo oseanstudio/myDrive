@@ -288,7 +288,18 @@ public sealed partial class MainWindow
             blipSnapshot.Devices.Remove(current);
             recentRecipients.Clear();
             RenderRecipientRows();
-            var senderChoices=ChooseLinkSenders();await Task.Delay(200);if(activeDialog==null)throw new IOException("Sender permissions did not open");await Capture(directory,"blip-sender-permissions.png",activeDialog);activeDialog.Hide();await senderChoices;
+            blipSnapshot.Devices.Add(blipSnapshot.Devices.First());
+            var senderChoices = ChooseLinkSenders();
+            await Task.Delay(250);
+            if (activeDialog?.Content is not ScrollViewer { Content: StackPanel permissions }
+                || permissions.Children.OfType<Grid>().Count() != 4
+                || permissions.Children.OfType<ToggleSwitch>().Single().Header?.ToString() != "Automatic handoff")
+                throw new IOException("Expected one permission row per device and one handoff switch");
+            await Capture(directory, "blip-sender-permissions.png", activeDialog);
+            activeDialog.Hide();
+            await senderChoices;
+            blipSnapshot.Devices.RemoveAt(blipSnapshot.Devices.Count - 1);
+            report["sender_permission_rows"] = 4;
             var outbox=Path.Combine(directory,"generated-outbox");
             var clipboardLink=await BlipClipboard.PrepareTextAsync("https://example.test/clipboard",outbox);
             if(await BlipLinkOpener.ReadShortcutAsync(clipboardLink.Paths.Single()) is not {} prepared||prepared.Host!="example.test")throw new IOException("Clipboard web-link format did not round-trip");
@@ -357,6 +368,7 @@ public sealed partial class MainWindow
             var original=Path.Combine(directory,"copied-user-file.txt");await File.WriteAllTextAsync(original,"Generated fixture");new BlipClipboardPayload(new(){original},"Copied file").Discard();if(!File.Exists(original))throw new IOException("Clipboard cancellation removed a copied file");
             report["clipboard_fixture_checks"]="web-link round trip, recipient chooser, cancel cleanup, multiline text, copied-file preservation; no system clipboard access";
             var incoming=blipSnapshot.Transfers.First();incoming.ItemNames=new(){"Generated transfer.bin"};incoming.TotalBytes=1000;incoming.Progress=450;
+            AppWindow.Hide(); // A visible tray shows incoming transfers inline.
             incoming.Status="Invited";UpdateIncomingBlip(incoming,true);await Task.Delay(200);await Capture(directory,"blip-incoming-pending.png",blipIncomingWindow!.Surface);
             if (blipIncomingWindow.AppWindow.Presenter is not OverlappedPresenter { HasTitleBar: true, IsResizable: false })
                 throw new IOException("The receive notice does not use the native Windows title bar");
@@ -365,7 +377,7 @@ public sealed partial class MainWindow
             if(Math.Abs(placement.X+popupSize.Width-anchor.X)>popupSize.Width||Math.Abs(placement.Y-anchor.Y)>popupSize.Height+48)throw new IOException("Receive notice is not anchored near the tray icon");report["receive_notice_near_tray"]="pass";report["grouped_sender_device_count"]=4;
             blipIncomingWindow.ShowFailure("Blip did not confirm receiving. You can retry Receive here.");await Capture(directory,"blip-incoming-retry.png",blipIncomingWindow.Surface);blipIncomingWindow.ClearFailure();
             incoming.Status="Active";UpdateIncomingBlip(incoming,true);await Task.Delay(200);await Capture(directory,"blip-incoming-active.png",blipIncomingWindow.Surface);
-            AppWindow.Hide();UpdateIncomingBlip(incoming,false);await Task.Delay(100);await Capture(directory,"blip-incoming-tray-hidden.png",blipIncomingWindow.Surface);SetMode(true);position=AppWindow.Position;size=AppWindow.Size;
+            AppWindow.Hide();UpdateIncomingBlip(incoming,false);await Task.Delay(100);await Capture(directory,"blip-incoming-tray-hidden.png",blipIncomingWindow.Surface);
             var picture=Path.Combine(directory,"Generated preview.png");File.Copy(Path.Combine(AppContext.BaseDirectory,"Assets","myDrive.png"),picture,true);
             var textFile=Path.Combine(directory,"Generated document with a long name for overflow checking.txt");await File.WriteAllTextAsync(textFile,"Received document preview\nGenerated local fixture only\nNo clipboard or external app access");
             var receivedFolder=Path.Combine(directory,"Generated folder");Directory.CreateDirectory(receivedFolder);
@@ -375,6 +387,7 @@ public sealed partial class MainWindow
             if (blipIncomingWindow.Surface is Border { Child: ScrollViewer { ScrollableHeight: > 1 } })
                 throw new IOException("The native caption clips single-file receive actions");
             await Capture(directory,"blip-incoming-complete.png",blipIncomingWindow.Surface);blipIncomingWindow.Stop();
+            SetMode(true);position=AppWindow.Position;size=AppWindow.Size;
             var calls=new List<BlipFileAction>();
             var card=new BlipReceivedCard(()=>0,(action,_,item)=>{if(item.Path!=textFile)throw new IOException("File action used the wrong received path");calls.Add(action);return Task.CompletedTask;});
             incoming.ReceivedItems=new(){new(){Name=Path.GetFileName(textFile),Path=textFile},new(){Name="Generated folder",Path=receivedFolder,IsDirectory=true}};

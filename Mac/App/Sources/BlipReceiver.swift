@@ -286,7 +286,7 @@ struct BlipQueuedSend: Codable, Identifiable {
     }
 
     private func queueRelay(paths: [String], target: BlipPeer, owner: String) async throws -> Bool {
-        guard receiveReady, sameAccount(target.peer, account) else { return false }
+        guard receiveReady, sameAccount(target.peer, account), isTrusted(target, for: \.files) else { return false }
         let snapshot = try await BlipMacClient.request("poll", ["owner": owner])
         let status = snapshot.dict("status")
         guard status.bool("authenticated"), status.str("user_id") + ":" + status.str("device_id") == owner else { return false }
@@ -294,7 +294,7 @@ struct BlipQueuedSend: Codable, Identifiable {
         guard let final = devices.first(where: { $0.str("peer") == target.peer && !$0.bool("history") }),
               final.bool("can_relay"), final["online"] as? Bool == false else { return false }
         let relays = devices.filter {
-            $0.bool("can_relay") && $0.bool("online") && !$0.bool("history") &&
+            policy.files.contains($0.str("peer").lowercased()) && $0.bool("can_relay") && $0.bool("online") && !$0.bool("history") &&
             $0.str("peer").lowercased() != owner.lowercased() && $0.str("peer").lowercased() != target.peer.lowercased() &&
             sameAccount($0.str("peer"), status.str("user_id"))
         }.map { $0.str("peer") }
@@ -319,6 +319,8 @@ struct BlipQueuedSend: Codable, Identifiable {
         if relayWaiting == 0, transportState == relayTransportState,
            !transports.contains(where: \.isLive), now < nextRelayDiscovery { return }
         let payload: JSON = ["self": owner, "inbox": downloadDirectory.path,
+                             "relay_enabled": relayEnabled,
+                             "approved": policy.account.lowercased() == account.lowercased() ? Array(policy.files) : [],
                              "previous_inboxes": PrefStore.shared.preferences.previousBlipDownloadDirectories ?? [],
                              "downloads": URL.downloadsDirectory.path,
                              "devices": snapshot.array("devices"), "transfers": snapshot.array("transfers")]
@@ -727,7 +729,25 @@ struct BlipQueuedSend: Codable, Identifiable {
         if updated.account.lowercased() != account.lowercased() { updated = BlipPolicy(account:account,peers:[]) }
         if enabled { updated[keyPath: rule].insert(peer.peer.lowercased()) }
         else { updated[keyPath: rule].remove(peer.peer.lowercased()) }
-        do { try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true);try JSONEncoder().encode(updated).write(to:root.appendingPathComponent("link-policy.json"),options:.atomic);policy=updated;session="" }
+        savePolicy(updated)
+    }
+    var relayEnabled: Bool {
+        policy.account.lowercased() == account.lowercased() && policy.relayEnabled
+    }
+    func setRelayEnabled(_ enabled: Bool) {
+        guard canSavePolicy, UUID(uuidString: account) != nil else { return }
+        var updated = policy.account.lowercased() == account.lowercased() ? policy : BlipPolicy(account: account)
+        updated.relayEnabled = enabled
+        savePolicy(updated)
+    }
+    private func savePolicy(_ updated: BlipPolicy) {
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try JSONEncoder().encode(updated).write(to: root.appendingPathComponent("link-policy.json"), options: .atomic)
+            policy = updated
+            nextRelayDiscovery = .distantPast
+            session = ""
+        }
         catch { problem = "Sender approval could not be saved." }
     }
     func isTrusted(_ peer: BlipPeer, for rule: KeyPath<BlipPolicy, Set<String>>) -> Bool {

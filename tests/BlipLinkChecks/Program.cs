@@ -5,6 +5,8 @@ string root=Path.Combine(args[0],Guid.NewGuid().ToString("N"));Directory.CreateD
 var checks=new List<string>();void Check(bool condition,string name){if(!condition)throw new Exception(name);checks.Add(name);}
 var migrated=JsonSerializer.Deserialize<Preferences>("{\"Theme\":\"Dark\",\"SyncthingConfigPath\":\"keep-existing\"}")!;
 Check(migrated.BlipAutoOpenLinks&&migrated.BlipAutoConnectDesktop&&migrated.SyncthingConfigPath=="keep-existing","older preferences enable desktop watching and browser opening without losing sync settings");
+Check(!migrated.BlipRelayEnabled,"upgrading does not opt this computer into automatic handoff");
+Check(JsonSerializer.Deserialize<Preferences>("{\"BlipRelayEnabled\":true}")!.BlipRelayEnabled,"handoff opt-in survives reload");
 var optedOut=JsonSerializer.Deserialize<Preferences>("{\"BlipAutoOpenLinks\":false,\"BlipAutoConnectDesktop\":false}")!;
 Check(!optedOut.BlipAutoOpenLinks&&!optedOut.BlipAutoConnectDesktop,"saved browser and desktop-connection opt-outs survive reload");
 string file=Path.Combine(root,"Received link.url");await File.WriteAllTextAsync(file,"[InternetShortcut]\r\nURL=https://example.com/?test=blip&literal=a%3Bb\r\nIconFile=ignored.exe");

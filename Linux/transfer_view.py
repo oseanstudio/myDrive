@@ -269,7 +269,9 @@ class TransferView:
                     or any(t.get("status") in self.LIVE and not t.get("dismissed") and not t.get("completed")
                            for t in transports)):
                 command = core("relay.tick", payload={
-                    "self": identity, "inbox": str(self.blip.inbox), "downloads": self.downloads,
+                    "self": identity, "inbox": str(self.blip.inbox),
+                    "relay_enabled": bool(permissions.get("_relay", {}).get("enabled")),
+                    "approved": [p for p, rule in permissions.items() if exact_peer(p) and rule.get("files")], "downloads": self.downloads,
                     "previous_inboxes": getattr(self.blip, "previous_inboxes", []),
                     "devices": snapshot.get("devices", []), "transfers": transfers,
                 })
@@ -1441,9 +1443,10 @@ class TransferView:
             target = next((d for d in destinations if d.get("peer", "").lower() == peer), None)
             if identity != sender or not target:
                 raise RuntimeError("The selected Blip recipient is unavailable.")
-            if target.get("online") is False and target.get("can_relay") and peer.startswith(own + ":"):
+            approved = {p for p, rule in self.catalog(identity).items() if exact_peer(p) and rule.get("files")}
+            if peer in approved and target.get("online") is False and target.get("can_relay") and peer.startswith(own + ":"):
                 relays = [d["peer"] for d in devices if d.get("can_relay") and d.get("online") is True
-                          and d["peer"].startswith(own + ":") and d["peer"] not in {identity, peer}]
+                          and d["peer"] in approved and d["peer"].startswith(own + ":") and d["peer"] not in {identity, peer}]
                 if relays:
                     result = core("relay.stage", payload={"self": identity, "target": peer, "relay": relays[0],
                                                          "alternatives": relays[1:], "paths": paths})
@@ -1518,7 +1521,11 @@ class TransferView:
         if exact_peer(sender) and sender not in names:
             names[sender] = title or self.fallback_name(sender)
         group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        group.append(label("Automatic actions", "heading"))
+        handoff = Gtk.CheckButton(label="Automatic handoff", active=bool(saved.get("_relay", {}).get("enabled")))
+        if not sender:
+            handoff.set_tooltip_text("Relay myDrive sends between your devices with Receive files enabled")
+            group.append(handoff)
+        by_peer = {d["peer"].lower(): d for d in devices if exact_peer(d.get("peer"))}
         fields = {}
         for peer, device_title in names.items():
             if peer == identity or not exact_peer(peer):
@@ -1526,6 +1533,13 @@ class TransferView:
             if sender and (peer != sender if exact_peer(sender) else peer.partition(":")[0] != sender.rstrip(":")):
                 continue
             previous = saved.get(peer, {})
+            device = by_peer.get(peer)
+            if device:
+                name = self.device_name(device, saved)
+                if name in ("Desktop", "Laptop", "Phone", "Tablet", "Device", "Previous device", ""):
+                    name = "Unnamed " + peer[-6:]
+                person = self.person_name(device)
+                device_title = person + " \u00b7 " + name if person and person != name else name
             recent = next((r for r in self.recent_recipients if r["peer"] == peer), None)
             existing = (recent or {}).get("nickname") or previous.get("name", "")
             name = Gtk.Entry(text=existing, placeholder_text=device_title, visible=False, max_length=80)
@@ -1539,14 +1553,24 @@ class TransferView:
             checks.append(links)
             checks.append(clipboard)
             heading = Gtk.Box(spacing=4)
-            heading.append(label(device_title, "heading"))
+            caption = label(device_title, "heading")
+            caption.set_hexpand(True)
+            heading.append(caption)
             def edit_name(field=name):
                 field.set_visible(True)
                 field.grab_focus()
             heading.append(self.rename_button(device_title, edit_name))
+            popover = Gtk.Popover(child=checks)
+            actions = Gtk.MenuButton(popover=popover, tooltip_text="Permissions for " + device_title)
+            def summarize(_=None, items=(files, links, clipboard), button=actions):
+                count = sum(item.get_active() for item in items)
+                button.set_label(f"{count} on" if count else "Ask")
+            for item in (files, links, clipboard):
+                item.connect("toggled", summarize)
+            summarize()
+            heading.append(actions)
             group.append(heading)
             group.append(name)
-            group.append(checks)
             fields[peer] = (name, files, links, clipboard, existing)
         if not fields:
             group.append(label("No known devices for this sender yet." if sender else "No senders available yet."))
@@ -1556,6 +1580,9 @@ class TransferView:
             all_rules = read_settings("blip-permissions.json", {})
             account = identity.partition(":")[0]
             rules = all_rules.setdefault(account, {})
+            if not sender:
+                rules["_relay"] = {"enabled": handoff.get_active()}
+                self.next_relay_discovery = 0
             changed = []
             for peer, (name, files, links, clipboard, existing) in fields.items():
                 text = "".join(c for c in name.get_text().strip() if c.isprintable())[:80]
