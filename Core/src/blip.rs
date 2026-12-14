@@ -287,13 +287,19 @@ impl Session {
         });
         let maintenance_interval = Duration::from_secs(2);
         let mut next_maintenance = Instant::now() + maintenance_interval;
+        #[cfg(windows)]
+        let mut next_invite = (!self.desktop && self.profile.ends_with("standby"))
+            .then(Instant::now);
         loop {
             let message = if self.desktop && host.is_some() {
                 control
                     .recv()
                     .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
             } else {
-                control.recv_timeout(next_maintenance.saturating_duration_since(Instant::now()))
+                let wake = next_maintenance;
+                #[cfg(windows)]
+                let wake = next_invite.map_or(wake, |at| at.min(wake));
+                control.recv_timeout(wake.saturating_duration_since(Instant::now()))
             };
             match message {
                 Ok(line) if line.trim_end() == "STOP" => break,
@@ -313,6 +319,14 @@ impl Session {
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            #[cfg(windows)]
+            if next_invite.is_some_and(|at| Instant::now() >= at) {
+                // Errors fall back to the normal tray tick and its error reporting.
+                if host.is_some() {
+                    let _ = standby::check_invites(self);
+                }
+                next_invite = Some(Instant::now() + Duration::from_millis(120));
             }
             if Instant::now() >= next_maintenance {
                 next_maintenance = Instant::now() + maintenance_interval;

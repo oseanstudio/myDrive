@@ -47,17 +47,26 @@ impl Route {
         if self.can_receive(devices) {
             return Some(0);
         }
-        // Wi-Fi loss need not immediately change Blip presence. Only the
-        // preferred receiver can take a still-unanswered link in that case.
-        if self.preferred.is_none()
-            && invitation["link_only"] == true
+        // Each potentially reachable receiver gets a short head start.
+        // An explicit offline report skips its slot entirely.
+        const SLOT_MS: u64 = 600;
+        let direct = presence(devices, &self.destination);
+        let direct_delay = if direct == Some(false) {
+            0
+        } else if invitation["link_only"] == true
             && devices
                 .iter()
                 .any(|d| d["peer"] == self.destination && d["history"] == false)
         {
-            return Some(4);
-        }
-        None
+            SLOT_MS
+        } else {
+            return None;
+        };
+        let backup = self
+            .preferred
+            .as_ref()
+            .is_some_and(|p| presence(devices, p) != Some(false));
+        Some(direct_delay + if backup { SLOT_MS } else { 0 })
     }
 
     fn allows(&self, source: &str, approved: &[Value]) -> bool {
@@ -74,7 +83,10 @@ struct Job {
     source: String,
     destination: String,
     receiver: String,
-    first_seen: u64,
+    #[serde(default)]
+    first_seen_ms: u64,
+    #[serde(default)]
+    last_attempt_ms: Option<u64>,
     claimed: bool,
     send_id: String,
 }
@@ -113,6 +125,43 @@ fn save(path: &Path, job: &Job) -> Result<()> {
     relay::put(path, job).map_err(|_| "profile_unavailable")
 }
 
+// The tray still owns lifecycle and the normal queue tick. On Windows the
+// resident standby can react to a pending invitation between tray refreshes.
+#[cfg(windows)]
+pub(super) fn check_invites(session: &Session) -> Result<()> {
+    let snapshot = session.snapshot()?;
+    if !snapshot.transfers.iter().any(super::waiting) {
+        return Ok(());
+    }
+    let local = state::local()?;
+    let root = local.join("myDrive");
+    let mut profile = root.join("Blip");
+    if session.profile != profile.join("standby") {
+        return Err("invalid_command");
+    }
+    let prefs: Value = serde_json::from_slice(
+        &fs::read(root.join("preferences.json")).map_err(|_| "profile_unavailable")?,
+    )
+    .map_err(|_| "profile_unavailable")?;
+    if prefs["BlipRelayEnabled"] != true {
+        return Ok(());
+    }
+    if prefs["BlipAlternateProfile"] == true {
+        profile.push("alternate");
+    }
+    let primary = Session::new(&local, profile, prefs["BlipSeparateProfile"] != true).snapshot()?;
+    if primary.status["authenticated"] != true
+        || primary.status["user_id"] != prefs["BlipAutoOpenAccount"]
+    {
+        return Err("sign_in_required");
+    }
+    tick(
+        session,
+        &json!({"primary":activity::owner(&primary), "approved":prefs["BlipAutoReceivePeers"]}),
+    )?;
+    Ok(())
+}
+
 pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
     if session.desktop || !session.profile.ends_with("standby") {
         return Err("invalid_command");
@@ -141,7 +190,7 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
+        .as_millis() as u64;
     let journal = session.profile.join("handoffs");
     super::create_plain_directory(&journal)?;
     let mut waiting = 0;
@@ -164,7 +213,8 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
                     source: source.into(),
                     destination: route.destination.clone(),
                     receiver: route.receiver.clone(),
-                    first_seen: now,
+                    first_seen_ms: now,
+                    last_attempt_ms: None,
                     claimed: false,
                     send_id: String::new(),
                 },
@@ -187,6 +237,11 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
                 .map_err(|_| "profile_unavailable")?;
         if job.receiver != route.receiver || job.destination != route.destination {
             continue;
+        }
+        if job.first_seen_ms == 0 {
+            // Older journals stored seconds. Give an unclaimed invite a fresh window.
+            job.first_seen_ms = now;
+            save(&record, &job)?;
         }
         let incoming = snapshot
             .transfer(id)
@@ -218,7 +273,13 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
             continue;
         }
         let Some(t) = incoming else { continue };
-        if delay.is_some_and(|secs| now.saturating_sub(job.first_seen) >= secs) {
+        if delay.is_some_and(|ms| now.saturating_sub(job.first_seen_ms) >= ms) {
+            if job
+                .last_attempt_ms
+                .is_some_and(|last| now.saturating_sub(last) < 1500)
+            {
+                continue;
+            }
             // The invitation may have been withdrawn during journal I/O.
             let fresh = session.snapshot()?;
             if activity::owner(&fresh) != route.receiver
@@ -234,11 +295,12 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
             };
             if !route
                 .delay(&fresh.devices, invite)
-                .is_some_and(|secs| now.saturating_sub(job.first_seen) >= secs)
+                .is_some_and(|ms| now.saturating_sub(job.first_seen_ms) >= ms)
             {
                 continue;
             }
             job.claimed = true;
+            job.last_attempt_ms = Some(now);
             save(&record, &job)?;
             session.request_acceptance(id, true)?;
             action = Some("accept");
@@ -335,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn offline_is_immediate_and_stale_direct_presence_only_delays_links() {
+    fn offline_skips_slots_and_unanswered_invites_fall_through_in_order() {
         let user = super::super::random_id().unwrap();
         let mut route = Route {
             primary: peer(&user),
@@ -350,7 +412,7 @@ mod tests {
         let offline = json!({"peer":route.destination,"history":false,"online":false});
         assert_eq!(route.delay(&[offline.clone()], &link), Some(0));
         assert_eq!(route.delay(&[offline.clone()], &file), Some(0));
-        assert_eq!(route.delay(&[online.clone()], &link), Some(4));
+        assert_eq!(route.delay(&[online.clone()], &link), Some(600));
         assert_eq!(route.delay(&[online.clone()], &file), None);
         assert_eq!(route.delay(&[], &link), None);
         assert_eq!(
@@ -359,7 +421,16 @@ mod tests {
         );
         let first = peer(&user);
         route.preferred = Some(first.clone());
-        assert_eq!(route.delay(&[online], &link), None);
+        assert_eq!(route.delay(&[online.clone()], &link), Some(1200));
+        let busy = json!({"peer":first,"history":false,"online":true});
+        let down = json!({"peer":first,"history":false,"online":false});
+        assert_eq!(
+            route.delay(&[online.clone(), busy.clone()], &link),
+            Some(1200)
+        );
+        assert_eq!(route.delay(&[online.clone(), down], &link), Some(600));
+        assert_eq!(route.delay(&[online, busy.clone()], &file), None);
+        assert_eq!(route.delay(&[offline.clone(), busy], &file), Some(600));
         assert_eq!(
             route.delay(
                 &[
@@ -368,7 +439,7 @@ mod tests {
                 ],
                 &link
             ),
-            None
+            Some(600)
         );
         assert_eq!(
             route.delay(
