@@ -8,7 +8,8 @@ using WinRT.Interop;
 namespace MyDrive;
 public sealed partial class MainWindow
 {
-    private readonly BlipService blip = new(BlipService.BundleDirectory, BlipService.DefaultRuntimeDirectory, Path.Combine(CoreBridge.DataDir, "Blip"));
+    private readonly BlipService blip = new(BlipService.BundleDirectory, BlipService.DefaultRuntimeDirectory,
+        Preferences.Current.BlipAlternateProfile ? Path.Combine(CoreBridge.DataDir, "Blip", "alternate") : Path.Combine(CoreBridge.DataDir, "Blip"));
     private System.Threading.Timer? blipTimer;
     private readonly BlipPhoneHandoff phoneHandoff = new(Path.Combine(CoreBridge.DataDir, "Blip", "phone-links"));
     private int waitingPhoneLinks;
@@ -274,7 +275,9 @@ public sealed partial class MainWindow
         if (!blip.RuntimeAvailable && !diagnosticMode) page.Children.Add(Card(Text("The myDrive Blip helper is missing. Reinstall myDrive.", 12)));
         string failure = blipFailure.Length > 0 ? blipFailure : blip.LastError;
         if (failure.Length > 0) page.Children.Add(Card(Text(failure, 12)));
-        if (!running) page.Children.Add(Text(Preferences.Current.BlipAutoConnectDesktop ? "myDrive keeps this computer's existing Blip device available. Sign in in Blip once if needed." : "Reuse the account in desktop Blip, or start a separate Blip device for headless use.", 12));
+        if (!running) page.Children.Add(Text(Preferences.Current.BlipSeparateProfile
+            ? "Connect your Blip account directly in myDrive. The desktop Blip app is optional."
+            : "Connect directly in myDrive or reuse the account in desktop Blip.", 12));
         if (running && BlipDesktop && !signedIn) page.Children.Add(Text("Sign in in the Blip desktop app, then refresh here.", 12));
         if (running && !signedIn && !BlipDesktop) page.Children.Add(Text("Use your Blip account to connect this computer as a separate device. Sign-in starts only when you choose Connect Blip.", 12));
         AddLiveBlipTransfers("Incoming");

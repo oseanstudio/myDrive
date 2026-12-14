@@ -10,6 +10,12 @@ Leave myDrive running on at least one of the computers. There is no always-on se
 
 Enrollment is separate from the toggle. Each secondary sign-in uses an isolated local Blip profile and a verified email code. The local standby profile stores a private route configuration containing the primary identity on this computer, the standby identity, its exact remote destination on the same account, and the approved source device IDs. Sign-ins, IDs and transfer records stay outside the repository. The current implementation supports one standby destination per host on Windows and macOS. For two standbys, leave the first route unchanged. On the second, set `preferred` to the exact peer ID of the first standby on the destination account. The backup only takes new invitations after both the destination and first standby have been explicitly offline for five seconds. Missing or historical presence does not count as offline. Priority affects new invitations only. A receiver that already holds a transfer still forwards it when the destination returns.
 
+### Managed Windows enrollment
+
+The relay can run entirely in myDrive on Windows. The phone can keep using official Blip. Quit myDrive before setup. The installer reuses a matching myDrive account or requests a code for the phone account first. If another account is already signed in, setup leaves that profile in place and uses an alternate folder. The second code goes to the destination mailbox. Verify the reported standby device on the destination before granting receive and open permissions.
+
+For a private installation, place `Windows/packaging/Setup-ManagedRelay.ps1` beside the published `app` folder, a supported `blip-jni.dll` and a local `target.json`. The settings include the Windows host name (`computer`), local account peer (`primary`) and email (`primaryEmail`), destination peer (`destination`) and email (`email`), another receiver to exclude (`preferred`) and the exact approved phone peer in `sources`. Setup checks the local account and binds the route to the actual managed device ID. Keep the personalized installer private.
+
 ## Offline delivery between devices on one account
 
 On each computer that should hold transfers, turn on **Automatic handoff** in **Sender permissions**. It starts off. Enable **Receive files** for both the sending device and destination on that computer. On the sending computer, enable **Receive files** for the destination and each relay you trust. All three devices must use the same Blip account. Keep myDrive running on the relay.

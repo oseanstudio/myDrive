@@ -10,6 +10,7 @@ public sealed class Preferences
     public bool BlipPhoneHandoffEnabled {get;set;}
     public bool BlipRelayEnabled {get;set;}
     public bool BlipSeparateProfile {get;set;}
+    public bool BlipAlternateProfile {get;set;}
     public string BlipAutoOpenAccount {get;set;}="";
     public List<string> BlipAutoOpenPeers {get;set;}=new();
     public List<string> BlipAutoReceivePeers {get;set;}=new();
