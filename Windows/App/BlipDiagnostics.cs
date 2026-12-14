@@ -280,7 +280,7 @@ public sealed partial class MainWindow
                 .OfType<StackPanel>().Select(panel => panel.Children.OfType<TextBlock>().First().Text)
                 .ToArray() ?? Array.Empty<string>();
             var headings = recipientRows?.Children.OfType<TextBlock>().Select(text => text.Text).ToArray();
-            if (headings?.SequenceEqual(new[] { "Recent recipients", "My devices" }) != true ||
+            if (headings?.SequenceEqual(new[] { "My devices", "People" }) != true ||
                 devicesInSend.Count(name => name == "Fixture spare") != 1 ||
                 devicesInSend.Contains("Fixture current") || devicesInSend.Length != 2)
                 throw new IOException("Send must show each registered destination once, including offline devices.");
