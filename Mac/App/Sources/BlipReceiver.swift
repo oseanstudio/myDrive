@@ -686,7 +686,9 @@ struct BlipQueuedSend: Codable, Identifiable {
                 let changed = noticeStates[transfer.id] != state
                 noticeStates[transfer.id]=state
                 let live = !transfer.has_error && ["Invited","Pending","Active","Paused","ResumeRequested"].contains(transfer.status)
-                if changed && (!baseline || live) {NotificationCenter.default.post(name:.myDriveIncomingBlip,object:transfer.id)}
+                if changed && (!baseline || live) && claims.shouldNotify(transfer, owner: identity) {
+                    NotificationCenter.default.post(name:.myDriveIncomingBlip,object:transfer.id)
+                }
             }
             for transfer in transfers where receiveReady && transfer.pending && !receiving.contains(transfer.id) {
                 if policy.autoReceive(transfer,account:account,openLinks:autoOpen) {
@@ -709,7 +711,7 @@ struct BlipQueuedSend: Codable, Identifiable {
             }
             for transfer in transfers where transfer.direction == "Incoming" && transfer.confirmed {
                 let skip = identity+":skip:"+transfer.id
-                if claims.contains(skip) { continue }
+                if transfer.dismissed == true || claims.contains(skip) || claims.handledLink(transfer, owner: identity) { continue }
                 guard autoOpen && policy.allows(transfer,account:account) else { try claims.claim(skip); continue }
                 var openedLink = false
                 var allOpened = transfer.link_only == true
@@ -729,6 +731,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                     }
                 }
                 if openedLink && allOpened {
+                    try claims.recordOpenedLink(transfer, owner: identity)
                     NotificationCenter.default.post(name: .myDriveBlipLinkOpened, object: transfer.id)
                 }
             }

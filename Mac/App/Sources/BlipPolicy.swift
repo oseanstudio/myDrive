@@ -249,6 +249,23 @@ final class BlipClaims {
     }
     private func key(_ value: String) -> String { CryptoKit.SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() }
     func contains(_ value: String) -> Bool { values.contains(key(value)) }
+
+    // A completed shortcut can be reported again with a different saved path.
+    // Scope to the delivery, so intentionally sending the same URL again works.
+    func handledLink(_ transfer: BlipTransfer, owner: String) -> Bool {
+        contains(owner + ":opened:" + transfer.id.lowercased())
+    }
+
+    func recordOpenedLink(_ transfer: BlipTransfer, owner: String) throws {
+        guard transfer.confirmed, transfer.direction == "Incoming", transfer.link_only == true else { return }
+        try claim(owner + ":opened:" + transfer.id.lowercased())
+    }
+
+    func shouldNotify(_ transfer: BlipTransfer, owner: String) -> Bool {
+        guard transfer.direction == "Incoming", transfer.dismissed != true,
+              !handledLink(transfer, owner: owner) else { return false }
+        return !transfer.confirmed || transfer.link_only != true || !contains(owner + ":skip:" + transfer.id)
+    }
     @discardableResult func claim(_ value: String) throws -> Bool {
         let hash = key(value); guard values.insert(hash).inserted else { return false }
         do {

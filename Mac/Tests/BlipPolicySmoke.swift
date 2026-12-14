@@ -71,6 +71,23 @@ import Foundation
         let ledger=root.appendingPathComponent("claims.json"), claims=try BlipClaims(ledger)
         let first = try claims.claim("fixture-claim"), repeated = try BlipClaims(ledger).claim("fixture-claim")
         precondition(first && !repeated)
+        precondition(claims.shouldNotify(complete, owner: account))
+        try claims.recordOpenedLink(complete, owner: account)
+        let restarted = try BlipClaims(ledger)
+        func delivery(_ id: String) -> BlipTransfer {
+            BlipTransfer(transfer_id:id,peer:peer,direction:"Incoming",status:"Completed",completed:true,has_error:false,link_files:["relocated.url"],link_only:true)
+        }
+        complete = delivery(complete.id.lowercased())
+        precondition(restarted.handledLink(complete, owner: account))
+        precondition(!restarted.shouldNotify(complete, owner: account))
+        precondition(!restarted.handledLink(complete, owner: "different"))
+        complete = delivery(UUID().uuidString)
+        precondition(restarted.shouldNotify(complete, owner: account))
+        complete.dismissed = true
+        precondition(!restarted.shouldNotify(complete, owner: account))
+        complete.dismissed = false
+        try restarted.claim(account + ":skip:" + complete.id)
+        precondition(!restarted.shouldNotify(complete, owner: account))
         let saved = try String(contentsOf:ledger,encoding:.utf8); precondition(!saved.contains("fixture-claim"))
         print("Blip trust, parser and persisted-claim checks passed")
     }
