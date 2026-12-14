@@ -163,8 +163,9 @@ impl Session {
         let inbox = local.join("myDrive/Blip/downloads");
         let root = local.join("myDrive");
         #[cfg(windows)]
-        let download_settings_root = profile.to_string_lossy()
-            .eq_ignore_ascii_case(&root.join("Blip").to_string_lossy()).then_some(root);
+        let download_settings_root = (profile == root.join("Blip")
+            || profile.to_string_lossy().eq_ignore_ascii_case(&root.join("Blip").to_string_lossy()))
+            .then_some(root);
         #[cfg(target_os = "linux")]
         let download_settings_root = Some(root);
         Self {
@@ -402,12 +403,23 @@ impl Session {
                 let peer = transfer["peer"].as_str().unwrap_or_default();
                 let id = transfer["transfer_id"].as_str().unwrap_or_default();
                 if trusted.contains(peer) && !policy.accepted.contains(id) {
-                    self.request_acceptance(id, true)?;
+                    self.request_acceptance(id, self.isolate_incoming(&activity::owner(&snapshot), transfer))?;
                     policy.accepted.insert(id.into());
                 }
             }
         }
         Ok(())
+    }
+
+    fn isolate_incoming(&self, owner: &str, transfer: &Value) -> bool {
+        // Standby cleanup and relay custody checks require a dedicated directory.
+        // Ordinary desktop transfers use Blip's native filename conflict handling.
+        #[cfg(windows)]
+        if self.download_settings_root.is_none() {
+            return true;
+        }
+        cfg!(target_os = "linux") || self.profile.ends_with("standby")
+            || crate::relay::is_transfer_packet(owner, transfer)
     }
 
     fn request_acceptance(&self, id: &str, isolate: bool) -> Result<()> {
@@ -467,10 +479,7 @@ impl Session {
                 {
                     return Err("receive_policy_unconfirmed");
                 }
-                // The macOS unpacker resolves name collisions in the download folder.
-                // Relay packets still need their own location for custody checks.
-                let isolate = !cfg!(target_os = "macos") || self.profile.ends_with("standby")
-                    || crate::relay::is_transfer_packet(&activity::owner(&initial), item);
+                let isolate = self.isolate_incoming(&activity::owner(&initial), item);
                 self.request_acceptance(id, isolate)?;
                 let deadline = Instant::now() + Duration::from_secs(5);
                 while Instant::now() < deadline {
@@ -1215,6 +1224,20 @@ mod tests {
     use std::path::PathBuf;
     use std::thread;
     use std::time::{Duration, Instant};
+
+    #[test]
+    #[cfg(windows)]
+    fn regular_downloads_and_relay_custody_use_different_locations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("myDrive/Blip");
+        let ordinary = json!({"direction":"Incoming","item_names":["photo.jpg"]});
+        for desktop in [false, true] {
+            let session = Session::new(tmp.path(), base.clone(), desktop);
+            assert!(!session.isolate_incoming("", &ordinary));
+        }
+        let standby = Session::new(tmp.path(), base.join("standby"), false);
+        assert!(standby.isolate_incoming("", &ordinary));
+    }
 
     #[test]
     #[ignore = "Requires the approved local Blip library"]
