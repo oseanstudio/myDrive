@@ -1,16 +1,26 @@
 # Blip transfers in myDrive (experimental)
 
-## Offline delivery between your devices
+## Destination accounts in official Blip
+
+An enrolled destination has one Blip account with a primary receiver and a standby receiver on another computer. In the official phone app, select the destination **person** by its verified email address. A specific device selection only reaches that device. The email can appear instead of a display name. No URL editing or shortcuts are needed.
+
+When the primary is online, it receives normally. With **Automatic handoff** on, the other computer accepts an invitation only if the primary is explicitly offline for at least five seconds, the phone is enrolled and **Receive files** is still enabled for that exact phone. The copy stays in a private per-transfer folder until the primary accepts delivery and Blip confirms completion. The standby never opens the incoming link. The primary needs to approve both the phone and the standby device for automatic receiving. Its normal **Open links** setting applies.
+
+Leave myDrive running on at least one of the two computers. There is no always-on server. Turning off **Automatic handoff** stops the standby receiver and pauses its queue. Disabling **Receive files** for the source phone also pauses forwarding. If Windows previously forwarded every phone link to the Mac, disable **Forward phone links** to restore independent destinations.
+
+Enrollment is separate from the toggle. Each secondary sign-in uses an isolated local Blip profile and a verified email code. The local standby profile stores a private route configuration containing the primary identity on this computer, the standby identity, its exact remote destination on the same account, and the approved source device IDs. Sign-ins, IDs and transfer records stay outside the repository. The current implementation supports one standby destination per host on Windows and macOS. Do not enable multiple competing standbys for one destination.
+
+## Offline delivery between devices on one account
 
 On each computer that should hold transfers, turn on **Automatic handoff** in **Sender permissions**. It starts off. Enable **Receive files** for both the sending device and destination on that computer. On the sending computer, enable **Receive files** for the destination and each relay you trust. All three devices must use the same Blip account. Keep myDrive running on the relay.
 
 Send from myDrive as usual. When a computer is offline, myDrive checks approved online computers and uses the first one that confirms support. If none responds, it sends directly. A relay keeps its waiting copy until Blip confirms delivery, then deletes that copy. Turning off handoff or revoking either approval pauses queued forwarding. Re-enable it to resume. Transfers already in progress can finish.
 
-### Forward iPhone links through Windows
+### Optional unconditional forwarding of iPhone links through Windows
 
 In Windows **Sender permissions**, enable **Receive files** for the phone and destination computer. Expand **Phone link handoff**, select the two exact devices, enable **Forward phone links** and save. This route works across Blip accounts. On the Mac, approve the Windows computer for receiving files and, if desired, opening links.
 
-Share a web link through the official iPhone Blip app and select the **Windows computer**. Leave myDrive running there. Windows queues new link-only transfers from the chosen phone and sends them when Blip reports that the selected computer is online. It removes its private shortcut copy after confirmation. The normal Blip download remains available. Files, mixed transfers and other devices keep their usual behavior. Disabling this route pauses its queue. Selecting the Mac directly in Blip bypasses Windows entirely.
+Share a web link through the official iPhone Blip app and select the **Windows computer**. Leave myDrive running there. Windows queues new link-only transfers from the chosen phone and sends them when Blip reports that the selected computer is online. It removes its private shortcut copy after confirmation. The normal Blip download remains available. Files, mixed transfers and other devices keep their usual behavior. Disabling this route pauses its queue. Selecting a specific Mac device in Blip bypasses the Windows phone-link rule.
 
 Waiting jobs survive reboot and resume when myDrive runs again. Send multiple files at once or queue separate sends over time. Folders keep their nested structure. Paste one web address per line to send up to 16 links together.
 

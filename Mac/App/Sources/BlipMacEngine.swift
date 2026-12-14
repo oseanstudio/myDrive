@@ -7,6 +7,9 @@ enum BlipMacPaths {
     static let managedNamespace = "net.oseanstudio.mydrive.blip/"
     static var environment: [String: String] {
         var environment = ProcessInfo.processInfo.environment
+        if environment["MYDRIVE_BLIP_SLOT"] == nil && UserDefaults.standard.bool(forKey: "BlipUseDestination") {
+            environment["MYDRIVE_BLIP_SLOT"] = "destination"
+        }
         environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
         environment["TMPDIR"] = FileManager.default.temporaryDirectory.path
         return environment
@@ -76,6 +79,20 @@ enum BlipMacEngine: Int32, LocalizedError {
 
     @MainActor static func runBackground(allowDownload: Bool) throws {
         let framework = try prepareEngine(installed: installedApplication, allowDownload: allowDownload)
+        if let slot = BlipMacPaths.environment["MYDRIVE_BLIP_SLOT"] {
+            guard ["destination", "standby"].contains(slot) else { throw Self.profile }
+            let cache = FileManager.default.temporaryDirectory.appendingPathComponent("md-" + slot)
+            let storage = BlipMacPaths.managedProfile.appendingPathComponent(slot + "/state")
+            for directory in [cache, storage] {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700])
+                let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard values.isDirectory == true, values.isSymbolicLink != true else { throw Self.profile }
+            }
+            try run(framework: framework, cache: cache, storage: storage, server: "https://prod.blip.net",
+                    namespace: "net.oseanstudio.mydrive.blip." + slot + "/", prepare: prepareManagedProfile)
+            return
+        }
         let desktopState = groupDirectory.appendingPathComponent("state.dat")
         let storage = BlipMacPaths.managedProfile.appendingPathComponent("state", isDirectory: true)
         let useDesktopProfile: Bool

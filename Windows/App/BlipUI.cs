@@ -12,6 +12,38 @@ public sealed partial class MainWindow
     private System.Threading.Timer? blipTimer;
     private readonly BlipPhoneHandoff phoneHandoff = new(Path.Combine(CoreBridge.DataDir, "Blip", "phone-links"));
     private int waitingPhoneLinks;
+    private int standbyWaiting;
+    private long retryStandby;
+    private readonly BlipService standby = new(BlipService.BundleDirectory, BlipService.DefaultRuntimeDirectory,
+        Path.Combine(CoreBridge.DataDir, "Blip", "standby"));
+
+    private async Task UpdateStandby(BlipStatus status)
+    {
+        var prefs = Preferences.Current;
+        if (!status.Authenticated || !prefs.BlipRelayEnabled ||
+            !status.UserId.Equals(prefs.BlipAutoOpenAccount, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(Path.Combine(standby.ProfileDirectory, "route.json")))
+        {
+            if (standby.IsRunning) await standby.StopAsync().ConfigureAwait(false);
+            standbyWaiting = 0;
+            return;
+        }
+        if (Environment.TickCount64 < retryStandby) return;
+        try
+        {
+            if (!standby.IsRunning) await standby.StartAsync().ConfigureAwait(false);
+            string input = System.Text.Json.JsonSerializer.Serialize(new {
+                primary = status.UserId + ":" + status.DeviceId, approved = prefs.BlipAutoReceivePeers
+            });
+            var result = await standby.CommandAsync("standby", input: input).ConfigureAwait(false);
+            standbyWaiting = result.GetProperty("waiting").GetInt32();
+        }
+        catch (Exception)
+        {
+            blipFailure = "The standby receiver is unavailable. Queued transfers are kept.";
+            retryStandby = Environment.TickCount64 + 15000;
+        }
+    }
     private BlipLinkOpener? blipLinks;
     private BlipLinkOpener LinkOpener => System.Threading.LazyInitializer.EnsureInitialized(ref blipLinks, () => new(Path.Combine(CoreBridge.DataDir, "Blip", "opened-links.json")));
     private BlipSnapshot? blipSnapshot;
@@ -56,7 +88,7 @@ public sealed partial class MainWindow
             if (diagnosticMode || quitting) return;
             await RefreshBlip(false).ConfigureAwait(false);
         }, null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
-        Closed += (_, _) => {blipTimer?.Dispose();blipIncomingWindow?.Stop();};
+        Closed += (_, _) => {blipTimer?.Dispose();blipIncomingWindow?.Stop(); _ = standby.StopAsync();};
     }
     private async Task RefreshBlip(bool fullSnapshot = true)
     {
@@ -177,6 +209,7 @@ public sealed partial class MainWindow
                     }
                     catch (Exception) { blipFailure = "Link handoff is waiting. Check Blip and the destination device."; }
                 }
+                await UpdateStandby(snapshot.Status).ConfigureAwait(false);
                 if(LinkOpener.LastError.Length>0)blipFailure=LinkOpener.LastError;
             }
             else blipFailure = blip.LastError;
@@ -199,7 +232,7 @@ public sealed partial class MainWindow
                 var snapshot = blipSnapshot;
                 string signature = System.Text.Json.JsonSerializer.Serialize(new {
                     running = BlipRunning, blipFailure, status = snapshot?.Status, devices = snapshot?.Devices, people = snapshot?.People,
-                    transfers = snapshot?.Transfers.Where(t => t.IsLive || t.Direction == "Incoming" && t.HasError), blipRelayWaiting, blipRelayQueued, waitingPhoneLinks,
+                    transfers = snapshot?.Transfers.Where(t => t.IsLive || t.Direction == "Incoming" && t.HasError), blipRelayWaiting, blipRelayQueued, waitingPhoneLinks, standbyWaiting,
                 });
                 DispatcherQueue.TryEnqueue(() =>
                 {
@@ -233,6 +266,8 @@ public sealed partial class MainWindow
         if (!running) page.Children.Add(QuickButton("Connect…", () => _ = ChooseBlipConnection(), true));
         else if (!signedIn && !BlipDesktop)
             page.Children.Add(QuickButton(blipSnapshot?.Status.Registration == "CODE_SENT" ? "Enter code…" : "Connect Blip…", () => _ = ConnectBlip()));
+        if (signedIn && standbyWaiting > 0)
+            page.Children.Add(QuickText($"Transfers waiting for handoff: {standbyWaiting}", 12));
         if (signedIn && waitingPhoneLinks > 0)
             page.Children.Add(QuickText($"Links waiting for handoff: {waitingPhoneLinks}", 12));
         RenderBlipRecipients();
@@ -455,7 +490,9 @@ public sealed partial class MainWindow
         if (sender == null)
         {
             content.Children.Add(handoff);
-            content.Children.Add(Text("Relay myDrive sends between your devices with Receive files enabled. Turning this off pauses forwarding.", 11));
+            content.Children.Add(Text(File.Exists(Path.Combine(standby.ProfileDirectory, "route.json"))
+                ? "Hold approved transfers for the other computer while it is offline. Turn off to pause forwarding."
+                : "Relay myDrive sends between your devices with Receive files enabled. Turning this off pauses forwarding.", 11));
         }
         var choices=new List<(string Peer,ToggleMenuFlyoutItem Files,ToggleMenuFlyoutItem Links,ToggleMenuFlyoutItem Copy,TextBox Name,string Initial)>();
         var approvedPeers = same ? Preferences.Current.BlipAutoOpenPeers.Concat(Preferences.Current.BlipAutoReceivePeers)
@@ -584,6 +621,7 @@ public sealed partial class MainWindow
     }
     private async Task StopBlip()
     {
+        await standby.StopAsync();
         if (busy || diagnosticMode) return;
         if (BlipDesktop) { Preferences.Current.BlipAutoConnectDesktop = false; Preferences.Save(); LinkOpener.ResetSession(); await Run("Disconnect desktop Blip", async _ => { await blip.StopAsync(); blipSnapshot = null; }); Render(); return; }
         var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Stop Blip?", Content = Text("Ongoing transfers may pause. Received files stay on this computer. Syncthing and the separate Blip desktop app keep running."), PrimaryButtonText = "Stop Blip", CloseButtonText = "Keep running", DefaultButton = ContentDialogButton.Close };

@@ -470,7 +470,50 @@ struct BlipQueuedSend: Codable, Identifiable {
         }
     }
 
+    @Published private(set) var standbyWaiting = 0
+    private var standbyProcess: Process?
+    private var standbyInput: FileHandle?
+    private var nextStandbyAttempt = Date.distantPast
+
+    var standbyConfigured: Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent("standby/route.json").path)
+    }
+
+    private func stopStandby() {
+        try? standbyInput?.close()
+        standbyInput = nil
+        standbyWaiting = 0
+    }
+
+    private func updateStandby(_ identity: String) async throws {
+        guard relayEnabled, backgroundEnabled, standbyConfigured else {
+            if standbyInput != nil { stopStandby() }
+            return
+        }
+        guard Date() >= nextStandbyAttempt else { return }
+        if standbyProcess?.isRunning != true {
+            let child = Process(), pipe = Pipe()
+            child.executableURL = Bundle.main.executableURL
+            child.arguments = ["--blip-background-engine"]
+            var environment = BlipMacPaths.environment
+            environment["MYDRIVE_BLIP_SLOT"] = "standby"
+            child.environment = environment
+            child.standardInput = pipe
+            child.standardOutput = FileHandle.nullDevice
+            child.standardError = FileHandle.nullDevice
+            nextStandbyAttempt = Date().addingTimeInterval(4)
+            try child.run()
+            standbyProcess = child
+            standbyInput = pipe.fileHandleForWriting
+            return
+        }
+        let reply = try await BlipMacClient.request("standby", ["primary": identity, "approved": Array(policy.files)])
+        let count = Int(reply.int64("waiting"))
+        if count != standbyWaiting { standbyWaiting = count }
+    }
+
     private func stopBackground() {
+        stopStandby()
         try? backgroundInput?.close()
         backgroundInput = nil
     }
@@ -536,6 +579,7 @@ struct BlipQueuedSend: Codable, Identifiable {
             guard status.bool("authenticated") else {
                 state = "Sign in to Blip"
                 problem = needsSignIn ? nil : "Set up a myDrive Blip profile to sign in here."
+                stopStandby()
                 account="";session="";selfPeer="";peers=[];people=[];transfers=[];setActivity(false);return
             }
             account = status.str("user_id"); guard UUID(uuidString:account) != nil else { throw BlipReceiverError.message("Blip identity could not be verified.") }
@@ -568,6 +612,11 @@ struct BlipQueuedSend: Codable, Identifiable {
                 if result != nil && status["current_device_named"] as? Bool == nil { nextNamePublish = .distantFuture }
             }
             var receiveProblem = receiveSetupProblem
+            do { try await updateStandby(identity) }
+            catch {
+                nextStandbyAttempt = Date().addingTimeInterval(15)
+                receiveProblem = "The standby receiver is unavailable. Queued transfers are kept."
+            }
             if receiveReady {
                 do { try await updateRelay(value, owner: identity, rawTransfers: rawTransfers) }
                 catch { receiveProblem = "A relay action needs attention. Stored files are kept." }

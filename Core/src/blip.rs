@@ -11,6 +11,7 @@ mod host;
 pub(crate) mod mac;
 mod rpc;
 mod state;
+mod standby;
 pub(crate) use state::account_destination;
 
 use crate::automation::uuid;
@@ -454,7 +455,7 @@ impl Session {
                 }
                 // The macOS unpacker resolves name collisions in the download folder.
                 // Relay packets still need their own location for custody checks.
-                let isolate = !cfg!(target_os = "macos")
+                let isolate = !cfg!(target_os = "macos") || self.profile.ends_with("standby")
                     || crate::relay::is_transfer_packet(&activity::owner(&initial), item);
                 self.request_acceptance(id, isolate)?;
                 let deadline = Instant::now() + Duration::from_secs(5);
@@ -664,7 +665,11 @@ impl Session {
             .filter(|name| state::safe_text(name, 160))
             .ok_or("profile_unavailable")?;
         #[cfg(target_os = "macos")]
-        let name = "myDrive on Mac";
+        let name = match self.profile.file_name().and_then(|n| n.to_str()) {
+            Some("destination") => "XOX",
+            Some("standby") => "XOX standby",
+            _ => "myDrive on Mac",
+        };
         let input = input_value(input, 256, "invalid_sign_in_input")?;
         let input = input.trim();
         if verify {
@@ -874,6 +879,11 @@ fn command(args: &Arguments) -> Result<Value> {
     let desktop = args.desktop || args.command == "desktop-serve";
     let session = Session::new(&local, args.profile.clone(), desktop);
     match args.command.as_str() {
+        "standby" if !desktop => {
+            let raw = input_value(None, 65536, "invalid_command")?;
+            let payload = serde_json::from_str(&raw).map_err(|_| "invalid_command")?;
+            return standby::tick(&session, &payload);
+        }
         "doctor" => {
             host::library(&local)?;
             return Ok(json!({"ok": true, "native": true}));

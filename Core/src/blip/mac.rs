@@ -21,7 +21,36 @@ pub(super) fn home() -> Option<PathBuf> {
 
 pub(super) fn discover() -> Result<Session> {
     let home = home().ok_or("profile_unavailable")?;
+    if let Some(slot) = slot()? {
+        return isolated_session(&home, &slot);
+    }
     discover_in(&home, &env::temp_dir())
+}
+
+fn slot() -> Result<Option<String>> {
+    match env::var("MYDRIVE_BLIP_SLOT") {
+        Ok(name) if matches!(name.as_str(), "destination" | "standby") => Ok(Some(name)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        _ => Err("invalid_command"),
+    }
+}
+
+fn isolated_session(home: &Path, slot: &str) -> Result<Session> {
+    let profile = home
+        .join("Library/Application Support/myDrive/Blip")
+        .join(slot);
+    let (inbox, custom_inbox) = if slot == "standby" {
+        (profile.join("downloads"), false)
+    } else {
+        received_directory(home)
+    };
+    Ok(Session {
+        profile,
+        socket: env::temp_dir().join(format!("md-{slot}/sock")),
+        inbox,
+        custom_inbox,
+        desktop: false,
+    })
 }
 
 fn managed_candidates(temp: &Path) -> [PathBuf; 3] {
@@ -170,7 +199,10 @@ fn classify_inbox_error(error: io::Error) -> &'static str {
 }
 
 fn check_inbox(inbox: &Path) -> Result<()> {
-    if !fs::symlink_metadata(inbox).map_err(classify_inbox_error)?.is_dir() {
+    if !fs::symlink_metadata(inbox)
+        .map_err(classify_inbox_error)?
+        .is_dir()
+    {
         return Err("receive_downloads_unavailable");
     }
     fs::read_dir(inbox).map_err(classify_inbox_error)?;
@@ -211,6 +243,17 @@ pub(super) fn configure_receive(session: &Session) -> Result<()> {
 
 pub(super) fn prepare() -> Result<Value> {
     let home = home().ok_or("profile_unavailable")?;
+    if let Some(name) = slot()? {
+        let session = isolated_session(&home, &name)?;
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while rpc::connect(&session.socket).is_err() {
+            if Instant::now() >= deadline {
+                return Err("native_connection_unavailable");
+            }
+            thread::sleep(Duration::from_millis(150));
+        }
+        return prepare_session(&session);
+    }
     let managed = managed_candidates(&env::temp_dir());
     let deadline = Instant::now() + Duration::from_secs(12);
     while Instant::now() < deadline {
@@ -223,22 +266,26 @@ pub(super) fn prepare() -> Result<Value> {
                 custom_inbox,
                 desktop: false,
             };
-            let agent = [
-                string(101, "Mac"),
-                number(102, 5),
-                string(200, "macOS"),
-                string(300, "net.oseanstudio.mydrive"),
-                string(301, "myDrive"),
-            ]
-            .concat();
-            session.dispatch("SetUserAgent", field(1, &agent))?;
-            // Send can still work when macOS denies access to Downloads.
-            let receive_configured = configure_receive(&session).is_ok();
-            return Ok(json!({"ok": true, "receive_configured": receive_configured}));
+            return prepare_session(&session);
         }
         thread::sleep(Duration::from_millis(150));
     }
     Err("native_connection_unavailable")
+}
+
+fn prepare_session(session: &Session) -> Result<Value> {
+    let agent = [
+        string(101, "Mac"),
+        number(102, 5),
+        string(200, "macOS"),
+        string(300, "net.oseanstudio.mydrive"),
+        string(301, "myDrive"),
+    ]
+    .concat();
+    session.dispatch("SetUserAgent", field(1, &agent))?;
+    // Send can still work when macOS denies access to Downloads.
+    let receive_configured = configure_receive(session).is_ok();
+    Ok(json!({"ok": true, "receive_configured": receive_configured}))
 }
 
 pub(crate) fn request(action: &str, payload: &Value) -> std::result::Result<Value, String> {
@@ -253,6 +300,16 @@ pub(crate) fn request(action: &str, payload: &Value) -> std::result::Result<Valu
 
 fn run_request(action: &str, payload: &Value) -> Result<Value> {
     let session = discover()?;
+    if action == "standby" {
+        let primary = session.snapshot()?;
+        if primary.status["authenticated"] != true
+            || super::activity::owner(&primary) != payload["primary"]
+        {
+            return Err("sign_in_required");
+        }
+        let secondary = isolated_session(&home().ok_or("profile_unavailable")?, "standby")?;
+        return super::standby::tick(&secondary, payload);
+    }
     if action == "configure-receive" {
         if session.desktop {
             return Err("invalid_command");

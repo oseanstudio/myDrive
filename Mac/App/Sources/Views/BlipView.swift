@@ -518,8 +518,13 @@ struct BlipSenderPermissionsView: View {
             if sender == nil {
                 Toggle("Automatic handoff", isOn: Binding(get: { receiver.relayEnabled }, set: receiver.setRelayEnabled))
                     .toggleStyle(.switch).disabled(receiver.account.isEmpty)
-                Text("Relay myDrive sends between your devices with Receive files enabled. Turning this off pauses forwarding.")
+                Text(receiver.standbyConfigured
+                    ? "Hold approved transfers for the other computer while it is offline. Turn off to pause forwarding."
+                    : "Relay myDrive sends between your devices with Receive files enabled. Turning this off pauses forwarding.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if receiver.standbyWaiting > 0 {
+                Text("Transfers waiting for handoff: \(receiver.standbyWaiting)")
             }
             ForEach(knownDevices) { peer in devicePermissions(peer) }
             if knownDevices.isEmpty {

@@ -279,7 +279,7 @@ fn storage(data: &Path, own: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-fn job_lock(root: &Path) -> Result<fs::File> {
+pub(crate) fn job_lock(root: &Path) -> Result<fs::File> {
     let lock = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -297,7 +297,7 @@ fn discard_job(root: &Path, directory: &Path) -> Result<()> {
     Ok(())
 }
 
-fn put(path: &Path, value: &impl Serialize) -> Result<()> {
+pub(crate) fn put(path: &Path, value: &impl Serialize) -> Result<()> {
     let parent = path.parent().ok_or("Missing relay storage parent")?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
     serde_json::to_writer(&mut tmp, value).map_err(|e| e.to_string())?;
@@ -421,7 +421,7 @@ fn children(folder: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn check_tree(path: &Path, depth: usize) -> Result<()> {
+pub(crate) fn check_tree(path: &Path, depth: usize) -> Result<()> {
     if depth > 128 {
         return Err("Relay folder nesting is too deep.".into());
     }
