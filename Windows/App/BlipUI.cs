@@ -25,7 +25,7 @@ public sealed partial class MainWindow
             !status.UserId.Equals(prefs.BlipAutoOpenAccount, StringComparison.OrdinalIgnoreCase) ||
             !File.Exists(Path.Combine(standby.ProfileDirectory, "route.json")))
         {
-            if (standby.IsRunning) await standby.StopAsync().ConfigureAwait(false);
+            if (standby.IsRunning && !managingRelay) await standby.StopAsync().ConfigureAwait(false);
             standbyWaiting = 0;
             return;
         }
@@ -372,6 +372,9 @@ public sealed partial class MainWindow
         var senders = QuickButton("Sender permissions…", () => _ = ChooseLinkSenders());
         senders.IsEnabled = blipSnapshot?.Status.Authenticated == true;
         settings.Children.Add(senders);
+        var manage = QuickButton(File.Exists(Path.Combine(standby.ProfileDirectory,"route.json")) ? "Manage handoff…" : "Set up handoff…", () => _ = RelayManager());
+        manage.IsEnabled=senders.IsEnabled;
+        settings.Children.Add(manage);
         if (BlipRunning)
             settings.Children.Add(QuickButton(BlipDesktop ? "Disconnect Blip" : "Stop Blip", () => _ = StopBlip()));
         else
@@ -452,10 +455,10 @@ public sealed partial class MainWindow
     private (ContentDialog Dialog, RadioButton Desktop) BlipConnectionDialog()
     {
         var desktop = new RadioButton { Content = "Use this computer's Blip account", IsChecked = true, GroupName = "BlipConnection" };
-        var separate = new RadioButton { Content = "Start separately", GroupName = "BlipConnection" };
+        var separate = new RadioButton { Content = "Sign in directly in myDrive", GroupName = "BlipConnection" };
         var content = new StackPanel { Spacing = 6 };
         content.Children.Add(desktop); content.Children.Add(Text("Reuse your existing sign-in and device. myDrive keeps receiving available when Blip is closed.", 12));
-        content.Children.Add(separate); content.Children.Add(Text("An independent device for headless use. Requires its own sign-in.", 12));
+        content.Children.Add(separate); content.Children.Add(Text("Use an email code to connect without opening the Blip desktop app.", 12));
         return (new ContentDialog { XamlRoot = root.XamlRoot, Title = "Connect Blip", Content = new ScrollViewer { Content = content, MaxHeight = compact ? 220 : 400 }, PrimaryButtonText = "Connect", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close }, desktop);
     }
     private async Task ChooseBlipConnection()

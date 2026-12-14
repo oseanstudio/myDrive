@@ -681,7 +681,7 @@ impl Session {
         #[cfg(target_os = "macos")]
         let name = match self.profile.file_name().and_then(|n| n.to_str()) {
             Some("destination") => "XOX",
-            Some("standby") => "XOX standby",
+            Some("standby") => "myDrive relay",
             _ => "myDrive on Mac",
         };
         let input = input_value(input, 256, "invalid_sign_in_input")?;
@@ -893,9 +893,20 @@ fn command(args: &Arguments) -> Result<Value> {
     let desktop = args.desktop || args.command == "desktop-serve";
     let session = Session::new(&local, args.profile.clone(), desktop);
     match args.command.as_str() {
-        "standby" if !desktop => {
+        "standby" | "standby-manage" if !desktop => {
             let raw = input_value(None, 65536, "invalid_command")?;
-            let payload = serde_json::from_str(&raw).map_err(|_| "invalid_command")?;
+            let payload: Value = serde_json::from_str(&raw).map_err(|_| "invalid_command")?;
+            if args.command == "standby-manage" {
+                let mut primary = local.join("myDrive/Blip");
+                if payload["alternate"] == true {
+                    primary.push("alternate");
+                }
+                let live = Session::new(&local, primary, payload["desktop"] == true).snapshot()?;
+                if live.status["authenticated"] != true || activity::owner(&live) != payload["primary"] {
+                    return Err("sign_in_required");
+                }
+                return standby::management::manage(&session, &payload);
+            }
             return standby::tick(&session, &payload);
         }
         "doctor" => {
@@ -1136,7 +1147,10 @@ impl Drop for HostOutput {
 pub(crate) fn run(arguments: impl Iterator<Item = OsString>) -> i32 {
     let mut output = io::stdout();
     let result = Arguments::parse(arguments)
-        .and_then(|args| command(&args))
+        .and_then(|args| match args.command.as_str() {
+            "handoff-check" => standby::management::self_check(),
+            _ => command(&args),
+        })
         .unwrap_or_else(|error| json!({"ok": false, "error": error}));
     if emit(&mut output, &result).is_ok() && result["ok"] == true {
         0
@@ -1155,6 +1169,8 @@ pub(crate) fn poll(profile: PathBuf, desktop: bool) -> std::result::Result<Value
 
 pub(crate) fn error_message(error: &str) -> &'static str {
     match error {
+        "relay_queue_busy" => "Finish queued transfers before changing the destination or removing senders.",
+        "relay_identity_changed" => "Reconnect the original relay and local accounts. Saved transfers have been kept.",
         "native_engine_missing" => {
             "Install a compatible Blip engine to use myDrive's Windows Blip helper."
         }

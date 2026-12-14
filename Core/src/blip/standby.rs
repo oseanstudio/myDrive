@@ -8,7 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Deserialize)]
+pub(super) mod management;
+
+#[derive(Serialize, Deserialize)]
 struct Route {
     primary: String,
     receiver: String,
@@ -89,6 +91,10 @@ struct Job {
     last_attempt_ms: Option<u64>,
     claimed: bool,
     send_id: String,
+    #[serde(default)]
+    retries: u8,
+    #[serde(default)]
+    retry_at_ms: u64,
 }
 
 fn presence(devices: &[Value], peer: &str) -> Option<bool> {
@@ -100,6 +106,54 @@ fn presence(devices: &[Value], peer: &str) -> Option<bool> {
 
 fn complete(t: &Value) -> bool {
     t["completed"] == true && t["status"] == "Completed" && t["has_error"] == false
+}
+
+// Both standbys derive the same outgoing UUID for one incoming offer.
+// Scoping to the destination keeps intentional sends to other devices distinct.
+fn delivery_id(job: &Job, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let material = format!(
+        "mydrive-handoff-v1/{}/{}/{}/{}",
+        job.source,
+        job.destination,
+        id.to_ascii_lowercase(),
+        job.retries
+    );
+    let mut hash = Sha256::digest(material.as_bytes());
+    hash[6] = (hash[6] & 15) | 0x80;
+    hash[8] = (hash[8] & 63) | 0x80;
+    let h = hex::encode(&hash[..16]);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    )
+}
+
+fn transient(t: &Value) -> bool {
+    if t["status"] != "Cancelled" || t["completed"] != false || t["has_error"] != true {
+        return false;
+    }
+    let reason = t["error_message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    !["revoked", "declined", "cancelled", "canceled", "denied"]
+        .iter()
+        .any(|s| reason.contains(s))
+        && [
+            "timed out",
+            "timeout",
+            "network unreachable",
+            "connection reset",
+            "connection lost",
+            "temporarily unavailable",
+        ]
+        .iter()
+        .any(|s| reason.contains(s))
 }
 
 fn payload(root: &Path, id: &str) -> Result<Vec<PathBuf>> {
@@ -217,6 +271,8 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
                     last_attempt_ms: None,
                     claimed: false,
                     send_id: String::new(),
+                    retries: 0,
+                    retry_at_ms: 0,
                 },
             )?;
         }
@@ -254,10 +310,31 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
                         payload(&session.inbox, id)?;
                         fs::remove_dir_all(dir).map_err(|_| "file_unavailable")?;
                     }
+                    management::receipt(&session.profile, &job, id, now)?;
                     fs::remove_file(&record).map_err(|_| "profile_unavailable")?;
                     continue;
                 }
+                // Only retry a confirmed terminal network error, never an ambiguous send or rejection.
+                if t["direction"] == "Outgoing"
+                    && t["peer"] == job.destination
+                    && transient(t)
+                    && job.retries < 3
+                    && route.allows(&job.source, approved)
+                    && incoming.is_some_and(complete)
+                {
+                    job.retry_at_ms = now + 5000 * (1u64 << job.retries);
+                    job.retries += 1;
+                    job.send_id.clear();
+                    save(&record, &job)?;
+                }
                 waiting += 1;
+                continue;
+            }
+        }
+        if incoming.is_some_and(|t| t["status"] == "Cancelled") && job.send_id.is_empty() {
+            let folder = session.inbox.join(id);
+            if !folder.exists() || payload(&session.inbox, id)?.is_empty() {
+                fs::remove_file(&record).map_err(|_| "profile_unavailable")?;
                 continue;
             }
         }
@@ -304,13 +381,14 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
             save(&record, &job)?;
             session.request_acceptance(id, true)?;
             action = Some("accept");
-        } else if job.claimed && complete(t) && online == Some(true) {
+        } else if job.claimed && complete(t) && online == Some(true) && now >= job.retry_at_ms {
             let files = payload(&session.inbox, id)?;
             if files.is_empty() {
                 continue;
             }
             if job.send_id.is_empty() {
-                job.send_id = super::random_id()?;
+                job.send_id = delivery_id(&job, id);
+                job.retry_at_ms = 0;
                 save(&record, &job)?;
             }
             let args = Arguments {

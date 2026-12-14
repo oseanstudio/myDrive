@@ -133,6 +133,9 @@ public sealed class BlipService : IAsyncDisposable
     {
         "IllegalStateException" => "Blip is not ready for this action. Check the account and transfer status, then refresh.",
         "IllegalArgumentException" => "Blip rejected the selected device, file or transfer. Refresh the list and select it again.",
+        "relay_queue_busy" => "Finish queued transfers before changing the destination or removing senders.",
+        "relay_identity_changed" => "Reconnect the original local and relay accounts. Queued transfers are kept.",
+        "invalid_peer_or_selection" => "Choose an available destination and approved sender.",
         "registration_failed" => "Blip could not complete sign-in. Check the code or request a new one.",
         "acceptance_unconfirmed" => "Blip has not confirmed receiving. Check the Blip tab before trying Receive again.",
         "accept_not_waiting" => "This transfer is no longer waiting to receive. Refresh the Blip tab to see its current state.",
