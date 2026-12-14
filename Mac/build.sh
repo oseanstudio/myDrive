@@ -53,6 +53,7 @@ if [[ -n "${MYDRIVE_VERSION:-}" ]]; then
 fi
 cp "$SCRIPT_DIR/App/Resources/myDrive.png" "$APP/Contents/Resources/myDrive.png"
 cp "$SCRIPT_DIR/App/Resources/StatusMark.png" "$APP/Contents/Resources/StatusMark.png"
+cp "$ROOT/docs/HANDOFF.md" "$APP/Contents/Resources/HANDOFF.md"
 node "$ROOT/Core/third-party-notices.mjs" "$ROOT/Core/Cargo.toml" "$APP/Contents/Resources/ThirdPartyNotices.txt"
 if [[ "${MYDRIVE_DEVELOPMENT_PROJECT_ROOT:-0}" == 1 ]]; then
     printf '%s\n' "$ROOT" > "$APP/Contents/Resources/project-root.txt"

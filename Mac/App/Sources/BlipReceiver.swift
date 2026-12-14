@@ -382,7 +382,7 @@ struct BlipQueuedSend: Codable, Identifiable {
         task = Task { [weak self] in
             var nextFull = ContinuousClock.now
             while !Task.isCancelled {
-                let fast = self?.adapterAvailable == true && UserDefaults.standard.bool(forKey: "BlipUseDestination")
+                let fast = self?.adapterAvailable == true && (self?.standbyProcess?.isRunning == true || self?.relayEnabled == true || UserDefaults.standard.bool(forKey: "BlipUseDestination"))
                 let invitationsOnly = fast && ContinuousClock.now < nextFull
                 if !invitationsOnly { nextFull = .now + .seconds(2) }
                 await self?.refresh(invitationsOnly: invitationsOnly)
@@ -489,12 +489,13 @@ struct BlipQueuedSend: Codable, Identifiable {
         standbyWaiting = 0
     }
 
-    private func updateStandby(_ identity: String) async throws {
-        guard relayEnabled, backgroundEnabled, standbyConfigured else {
-            if standbyInput != nil { stopStandby() }
-            return
-        }
-        guard Date() >= nextStandbyAttempt else { return }
+    private var handoffEditors = 0
+    func beginHandoffSettings() { handoffEditors += 1 }
+    func endHandoffSettings() {
+        handoffEditors = max(0, handoffEditors - 1)
+        if handoffEditors == 0 && (!relayEnabled || !standbyConfigured) { stopStandby() }
+    }
+    private func startStandbyIfNeeded() throws -> Bool {
         if standbyProcess?.isRunning != true {
             let child = Process(), pipe = Pipe()
             child.executableURL = Bundle.main.executableURL
@@ -509,8 +510,33 @@ struct BlipQueuedSend: Codable, Identifiable {
             try child.run()
             standbyProcess = child
             standbyInput = pipe.fileHandleForWriting
+            return true
+        }
+        return false
+    }
+
+    func manageHandoff(_ input: JSON) async throws -> JSON {
+        guard handoffEditors > 0, backgroundEnabled, !selfPeer.isEmpty, selfPeer == input.str("primary") else {
+            throw BlipReceiverError.message("Reconnect the local account and reopen handoff settings.")
+        }
+        let started = try startStandbyIfNeeded()
+        if started {
+            for _ in 0..<24 {
+                try await Task.sleep(for:.milliseconds(250))
+                if FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.appendingPathComponent("md-standby/sock").path) { break }
+            }
+        }
+        try Task.checkCancellation()
+        return try await BlipMacClient.request("standby-manage", input)
+    }
+
+    private func updateStandby(_ identity: String) async throws {
+        guard relayEnabled, backgroundEnabled, standbyConfigured else {
+            if standbyInput != nil && handoffEditors == 0 { stopStandby() }
             return
         }
+        guard Date() >= nextStandbyAttempt else { return }
+        if try startStandbyIfNeeded() { return }
         let reply = try await BlipMacClient.request("standby", ["primary": identity, "approved": Array(policy.files)])
         let count = Int(reply.int64("waiting"))
         if count != standbyWaiting { standbyWaiting = count }
@@ -540,10 +566,10 @@ struct BlipQueuedSend: Codable, Identifiable {
         ensureBackground()
         let value: JSON
         do {
-            value = try await client.poll()
+            value = try await client.poll(checkHandoff: relayEnabled && standbyProcess?.isRunning == true)
             guard !Task.isCancelled else { return }
             // Do not rebuild history or run unrelated relay work on idle fast polls.
-            if invitationsOnly && !value.array("transfers").compactMap({ $0 as? JSON }).contains(where: {
+            if invitationsOnly && !value.bool("handoff_invited") && !value.array("transfers").compactMap({ $0 as? JSON }).contains(where: {
                 $0.str("direction") == "Incoming" && $0.str("status") == "Invited" && !$0.bool("dismissed") && !$0.bool("has_error")
             }) { return }
             adapterAvailable = true

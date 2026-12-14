@@ -300,7 +300,7 @@ pub(crate) fn request(action: &str, payload: &Value) -> std::result::Result<Valu
 
 fn run_request(action: &str, payload: &Value) -> Result<Value> {
     let session = discover()?;
-    if action == "standby" {
+    if matches!(action, "standby" | "standby-manage") {
         let primary = session.snapshot()?;
         if primary.status["authenticated"] != true
             || super::activity::owner(&primary) != payload["primary"]
@@ -308,6 +308,10 @@ fn run_request(action: &str, payload: &Value) -> Result<Value> {
             return Err("sign_in_required");
         }
         let secondary = isolated_session(&home().ok_or("profile_unavailable")?, "standby")?;
+        if action == "standby-manage" {
+            if secondary.snapshot()?.status["native_auto_accept_disabled"] != true { configure_receive(&secondary)?; }
+            return super::standby::management::manage(&secondary, payload);
+        }
         return super::standby::tick(&secondary, payload);
     }
     if action == "configure-receive" {
@@ -358,11 +362,20 @@ pub(crate) fn poll_loop() -> i32 {
         line.clear();
         match (&mut input).take(32).read_until(b'\n', &mut line) {
             Ok(0) => return 0,
-            Ok(_) if line == b"POLL\n" => {}
+            Ok(_) if line == b"POLL\n" || line == b"POLL_HANDOFF\n" => {}
             _ => return 1,
         }
         let result = match discover().and_then(|session| session.snapshot()) {
-            Ok(snapshot) => json!({"ok": true, "data": snapshot.poll()}),
+            Ok(snapshot) => {
+                let mut data = snapshot.poll();
+                if line == b"POLL_HANDOFF\n" {
+                    let waiting = home().and_then(|root| isolated_session(&root, "standby").ok())
+                        .and_then(|session| session.snapshot().ok())
+                        .is_some_and(|state| state.transfers.iter().any(super::waiting));
+                    data["handoff_invited"] = json!(waiting);
+                }
+                json!({"ok": true, "data": data})
+            },
             Err(error) => json!({
                 "ok": false, "unavailable": error == "native_connection_unavailable",
                 "error": super::error_message(error)

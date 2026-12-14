@@ -130,6 +130,7 @@ private struct BlipSettingsView: View {
                    isOn: Binding(get: { receiver.autoOpen }, set: receiver.setAutoOpen))
             Toggle("Keep Blip available in the background",
                    isOn: Binding(get: { receiver.backgroundEnabled }, set: receiver.setBackground))
+            HandoffSettings(receiver: receiver)
             DisclosureGroup("Sender permissions") {
                 BlipSenderPermissionsView(receiver: receiver)
             }
