@@ -381,7 +381,16 @@ impl Snapshot {
                     });
                 }
             }
+            let connection = transfer.bytes(1200).and_then(|b| Proto::parse(b).ok())
+                .map(|stats| json!({
+                    "relayed": stats.number(2) != 0,
+                    "wan": stats.number(5) != 0,
+                    "starved": stats.number(3) != 0,
+                    "stripes": stats.number(4),
+                }));
             transfers.push(json!({
+                "connection": connection,
+                "connect_attempt_count": transfer.has(1201).then(|| transfer.number(1201)),
                 "transfer_id": id, "peer": peer, "direction": direction, "status": status,
                 "updated_at": transfer.message(1300)?.number(1),
                 "completed": completed, "has_error": has_error, "dismissed": dismissed,
@@ -790,6 +799,9 @@ mod tests {
                 archive.clone(),
                 number(700, 1),
                 number(800, status),
+                if status == 8 {
+                    [field(1200, &[number(2, 1), number(5, 1)].concat()), number(1201, 2)].concat()
+                } else { vec![] },
             ]
             .concat();
             let transfer = field(600, &[string(1, id), field(2, &transfer)].concat());
@@ -801,10 +813,15 @@ mod tests {
             .unwrap()
         };
         let invited = fixture(3);
+        assert!(invited.transfer(id).unwrap()["connection"].is_null());
+        assert!(invited.transfer(id).unwrap()["connect_attempt_count"].is_null());
         assert!(invited.transfer(&id.to_lowercase()).is_none());
         assert_eq!(invited.transfer(id).unwrap()["link_only"], true);
         assert_eq!(invited.transfer(id).unwrap()["link_files"], json!([]));
         let completed = fixture(8);
+        assert_eq!(completed.transfer(id).unwrap()["connection"]["relayed"], true);
+        assert_eq!(completed.transfer(id).unwrap()["connection"]["wan"], true);
+        assert_eq!(completed.transfer(id).unwrap()["connect_attempt_count"], 2);
         assert_eq!(completed.transfer(id).unwrap()["link_files"], json!([path]));
         assert_eq!(
             completed.transfer(id).unwrap()["received_items"][0]["size"],
