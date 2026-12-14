@@ -71,8 +71,11 @@ public sealed partial class MainWindow
         if (saved != null && BlipTrustPolicy.ExactPeer(device.Peer) &&
             saved.EndsWith(" " + device.Peer[^6..], StringComparison.OrdinalIgnoreCase))
             saved = saved[..^7];
-        return FirstName(recent?.nickname, known?.Nickname, device.HasDeviceName ? device.BaseLabel : null,
+        var label = FirstName(recent?.nickname, known?.Nickname, device.HasDeviceName ? device.BaseLabel : null,
             known?.HasRegisteredName == true ? known.Name : null, saved, known?.BaseLabel, device.BaseLabel);
+        if (BlipTrustPolicy.ExactPeer(device.Peer) && label is ("Desktop" or "Laptop" or "Phone" or "Tablet" or "Device"))
+            return (label is "Phone" or "Tablet" ? label : "Device") + " " + device.Peer[^6..];
+        return label;
     }
 
     private string BlipDeviceDetail(BlipDevice device, string? caption = null)
@@ -386,15 +389,14 @@ public sealed partial class MainWindow
                 AddRecipientRow(rows, owner, BlipDeviceCaption(person), person, person.Peer, active, alias);
             }
         }
-        AddPeople("Recent recipients", previous);
-        rows.Children.Add(QuickText("My devices", 12, true));
-        if (myDevices.Count == 0) rows.Children.Add(QuickText("No other devices on this Blip account.", 11));
+
+        if (myDevices.Count > 0) rows.Children.Add(QuickText("My devices", 12, true));
         foreach (var device in myDevices)
         {
             var recent = recentRecipients.Find(r => r.peer.Equals(device.Peer, StringComparison.OrdinalIgnoreCase));
             AddRecipientRow(rows, owner, BlipDeviceName(device), device, null, active, deviceShortcut: true, nickname: recent?.nickname);
         }
-        AddPeople("Other people", others);
+        AddPeople("People", previous.Concat(others).ToList());
         var archived = recentRecipients.Where(r => r.archived != null).ToList();
         if (archived.Count > 0)
         {

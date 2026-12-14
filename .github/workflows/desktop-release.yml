@@ -34,8 +34,8 @@ jobs:
     steps:
       - id: version
         run: |
-          # Run 2 was the last build labeled 0.4.17. A rerun keeps its version.
-          echo "app=0.4.$((17 + GITHUB_RUN_NUMBER - 2))" >> "$GITHUB_OUTPUT"
+          # Run 103 starts at 0.4.123, above locally installed 0.4.118 through 0.4.122.
+          echo "app=0.4.$((GITHUB_RUN_NUMBER + 20))" >> "$GITHUB_OUTPUT"
   mac:
     needs: version
     uses: ./.github/workflows/macos-dmg.yml

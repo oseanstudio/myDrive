@@ -35,10 +35,10 @@ Open the **Blip** tab, or choose **＋ → Send with Blip…**. The same control
 1. myDrive can reuse the existing Blip device on the computer when its saved profile is available. The native helper keeps it available while myDrive runs. If the engine is missing on macOS or Linux, choose **Set up Blip…**. Windows can copy a compatible installed engine or use **Blip options → Add Blip engine…**.
 2. On a fresh profile, sign in from myDrive using your existing Blip email and the sign-in code. On Windows, select **Connect… → Start separately** to set up that profile. This creates a device in your Blip account.
 3. In separate mode, wait for receiving settings to verify. Choose **Send…**, add the files or folder, and click the recipient device to send. Desktop mode uses the same account/device shown in Blip.
-4. Incoming invitations have **Receive**. On Mac, direct transfers accepted by myDrive land in the selected download folder, **Downloads → myDrive** by default. Blip handles name conflicts and preserves received folder structure. The official app uses its own receiving rules and download location for transfers it accepts.
+4. Incoming invitations have **Receive**. On Mac and Windows, direct transfers accepted by myDrive use **Downloads** unless you choose a custom folder. Blip handles name conflicts and preserves received folder structure. The official app uses its own receiving rules and download location for transfers it accepts.
 5. **Refresh** reads real native state. A requested transfer is not a delivery confirmation. myDrive shows Completed only when both native completion fields agree and there is no reported error.
 
-The popup can close while transfers run. **Disconnect** stops myDrive's managed helper and opts out of automatic background receiving. A separately open Blip app can continue through the native host election. Quitting myDrive stops its Blip helper. Automatic background receiving defaults on and remembers explicit opt-outs. Re-enable it from **Send** → gear → **Keep Blip available in the background**.
+Blip stays active while myDrive is running. Only explicitly approved senders can open web links automatically. Change each device’s access in **Sender permissions**. Quitting myDrive stops its Blip helper.
 
 If you move a synced folder, open the sync errors and select **Choose new location…**. Select the moved folder including its hidden Syncthing marker. myDrive updates the existing folder path, keeping the folder ID, peers, pause state and settings.
 

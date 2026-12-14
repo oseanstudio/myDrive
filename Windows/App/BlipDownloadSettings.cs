@@ -8,6 +8,7 @@ namespace MyDrive;
 
 public sealed partial class MainWindow
 {
+    private bool customBlipFolder;
     private string[] previousBlipDownloadFolders = [];
 
     private Task<JsonElement> DownloadSettings(string action, string? folder = null) => CoreBridge.Call(new
@@ -17,7 +18,8 @@ public sealed partial class MainWindow
 
     private void ApplyBlipDownloadSettings(JsonElement settings)
     {
-        blip.CustomDownloadsDirectory = B(settings, "custom") ? S(settings, "path") : null;
+        customBlipFolder = B(settings, "custom");
+        blip.CustomDownloadsDirectory = S(settings, "path");
         previousBlipDownloadFolders = settings.GetProperty("previous_inboxes").Deserialize<string[]>() ?? [];
         if (currentView == "settings") Render();
     }
@@ -38,7 +40,7 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(path, "Change Blip download folder · " + blip.DownloadsDirectory);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(path, "Change Blip download folder");
         settings.Children.Add(path);
-        if (blip.CustomDownloadsDirectory != null)
+        if (customBlipFolder)
             settings.Children.Add(QuickButton("Use default", () => _ = SaveBlipDownloadFolder(null)));
     }
 

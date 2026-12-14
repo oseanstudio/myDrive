@@ -65,7 +65,7 @@ public sealed partial class MainWindow
             await CheckReceivedTextCopy(Path.GetDirectoryName(report)!);
             tailDevices = [new("Fixture device", "100.64.0.1", true)];
             if (RenderTailDevices() is not { Header: "Tailnet devices", IsExpanded: false })
-                throw new IOException("Tailnet devices must start collapsed in SMB Drives.");
+                throw new IOException("Tailnet devices must start collapsed in SMB.");
             result=new{ok=true,bottom_gap=gap,viewport_height=list.ActualHeight};
         }
         catch(Exception error){result=new{ok=false,error=error.ToString()};}
@@ -193,7 +193,7 @@ public sealed partial class MainWindow
             syncFolderOffers = [];
             report["idle_ui_and_sync_offers"] = "pass: hidden controls released; pending folder offer restored";
             NavigateQuick("connections");
-            if(quickTabs["connections"].IsChecked!=true||quickTabs["connections"].Content?.ToString()!="SMB Drives"||navigation.MenuItems.OfType<Microsoft.UI.Xaml.Controls.NavigationViewItem>().First(i=>i.Tag?.ToString()=="connections").Content?.ToString()!="SMB Drives")throw new IOException("SMB Drives navigation labels are inconsistent.");
+            if(quickTabs["connections"].IsChecked!=true||quickTabs["connections"].Content?.ToString()!="SMB"||navigation.MenuItems.OfType<Microsoft.UI.Xaml.Controls.NavigationViewItem>().First(i=>i.Tag?.ToString()=="connections").Content?.ToString()!="SMB")throw new IOException("SMB navigation labels are inconsistent.");
             await Task.Delay(150);await Capture(directory,"quick-storage.png");
             report["in_place_folder_details"]="pass: same popup/header; stable bounds; back to Sync; light/dark; empty/error states; full-window parity";
             report["storage_navigation_labels"]="pass: menu, compact header and full-window navigation agree";

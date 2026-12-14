@@ -20,7 +20,7 @@ pub(super) fn local() -> Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn known_folder(id: &GUID) -> Option<PathBuf> {
+pub(super) fn known_folder(id: &GUID) -> Option<PathBuf> {
     let mut result = ptr::null_mut();
     unsafe {
         let status = SHGetKnownFolderPath(id, 0, ptr::null_mut(), &mut result);

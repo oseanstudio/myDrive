@@ -48,7 +48,7 @@ internal sealed class SmbShareHost : IDisposable
             catch (Exception error) when (error is IOException or JsonException or OperationCanceledException or ObjectDisposedException)
             {
                 ClosePipe();
-                throw new IOException("The private SMB host stopped. Open SMB Drives and try again.");
+                throw new IOException("The private SMB host stopped. Open SMB and try again.");
             }
             if (reply.Error is not null) throw new IOException(reply.Error);
             return reply;
@@ -101,7 +101,7 @@ public sealed partial class MainWindow
     private StackPanel RenderSmbOverview()
     {
         var panel = new StackPanel { Spacing = 5 };
-        panel.Children.Add(Text("Shared from this computer", 13, true));
+        if (hostedShares.Count > 0) panel.Children.Add(Text("Shared by you", 13, true));
         panel.Children.Add(QuickButton("Share folder…", () => _ = CreatePrivateShare()));
         foreach (var share in hostedShares)
         {
@@ -110,8 +110,7 @@ public sealed partial class MainWindow
             ToolTipService.SetToolTip(button, share.Folder);
             panel.Children.Add(button);
         }
-        if (hostedShares.Count == 0) panel.Children.Add(Text("No folders shared from this computer.", 11));
-        else panel.Children.Add(QuickButton("Stop all sharing…", () => _ = ManagePrivateShares()));
+        if (hostedShares.Count > 0) panel.Children.Add(QuickButton("Stop all sharing…", () => _ = ManagePrivateShares()));
         return panel;
     }
 

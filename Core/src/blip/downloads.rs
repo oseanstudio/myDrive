@@ -24,6 +24,15 @@ fn read(root: &Path) -> Result<Settings, String> {
 }
 
 fn default_path(root: &Path) -> PathBuf {
+    #[cfg(windows)]
+    if super::state::local().is_ok_and(|local| local.join("myDrive") == root) {
+        use windows_sys::Win32::UI::Shell::FOLDERID_Downloads;
+        if let Some(path) = super::state::known_folder(&FOLDERID_Downloads) {
+            if !path.to_string_lossy().starts_with(r"\\") {
+                return path;
+            }
+        }
+    }
     root.join("Blip").join("downloads")
 }
 
@@ -90,6 +99,12 @@ pub(crate) fn run(action: &str, root: &Path, payload: &Value) -> Result<Value, S
         }
     } else if action != "get" {
         return Err("Unknown download folder action.".into());
+    }
+    // Retain access to transfers received before the Downloads default changed.
+    let legacy = root.join("Blip").join("downloads");
+    if settings.path.as_ref().unwrap_or(&default) != &legacy && legacy != default
+        && !settings.previous.contains(&legacy) {
+        settings.previous.push(legacy);
     }
     Ok(json!({ "path": settings.path.as_ref().unwrap_or(&default),
         "custom": settings.path.is_some(), "previous_inboxes": settings.previous }))

@@ -4,7 +4,7 @@ Use a separate Blip account for the computer you want to reach while it is offli
 
 ## Set up a relay
 
-1. Connect your usual account in myDrive on the computer that will hold transfers. Enable background receiving. In Settings under Blip, open Sender permissions and enable **Receive files** for the exact sending phone. Check its device suffix before approving it.
+1. Connect your usual account in myDrive on the computer that will hold transfers. In Settings under Blip, open Sender permissions and enable **Receive files** for the exact sending phone. Check its device suffix before approving it.
 2. On that same computer choose **Set up handoff**. Enter the destination account email and its verification code. The relay has an isolated sign-in and keeps the main account connected.
 3. Choose the destination computer, select your approved phone, and choose **Save and enable**. Keep the suggested name or use a short label such as “Studio via Office”. Only the relay device name changes.
 4. On the destination, open **Sender permissions** and allow **Receive files** from the phone and the newly registered relay. Compare the device suffix shown on the relay with the destination list. Approve **Open links** only if you want browser opening. No clipboard access is required.

@@ -64,7 +64,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<(ElementTheme,string),SolidColorBrush> themeBrushes=new();
     private Windows.Graphics.PointInt32? quickOrigin;
     private Windows.Graphics.PointInt32 quickMonitorPoint;
-    private const string StorageViewName = "SMB Drives";
+    private const string StorageViewName = "SMB";
     private const string SendViewName = "Blip";
     private const string SyncViewName = "Syncthing";
     internal static string AppIconPath => Path.Combine(AppContext.BaseDirectory, "Assets", "myDrive.ico");

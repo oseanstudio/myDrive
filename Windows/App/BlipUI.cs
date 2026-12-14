@@ -81,8 +81,7 @@ public sealed partial class MainWindow
     private void UpdateBlipView() => blipViewVisible = currentView == "transfers" && AppWindow.IsVisible;
     private void StartBlipRefresh()
     {
-        if (File.Exists(Path.Combine(CoreBridge.DataDir, "blip-download-settings.json")))
-            _ = LoadBlipDownloadSettings();
+        if (!diagnosticMode) _ = LoadBlipDownloadSettings();
         // Network polling and browser dispatch must not depend on a visible XAML window.
         blipTimer = new System.Threading.Timer(async _ =>
         {
@@ -348,36 +347,13 @@ public sealed partial class MainWindow
         var settings = new StackPanel { Spacing = 4 };
         settings.Children.Add(QuickText("Blip", 13, true));
         AddBlipDownloadSetting(settings);
-        var autoOpen = new CheckBox { Content = "Open approved senders’ links automatically",
-            IsChecked = Preferences.Current.BlipAutoOpenLinks };
-        autoOpen.Click += (_, _) =>
-        {
-            if (diagnosticMode) return;
-            Preferences.Current.BlipAutoOpenLinks = autoOpen.IsChecked == true;
-            Preferences.Save();
-            LinkOpener.ResetSession();
-        };
-        settings.Children.Add(autoOpen);
-        var background = new CheckBox { Content = "Keep Blip available in the background",
-            IsChecked = Preferences.Current.BlipAutoConnectDesktop };
-        background.Click += (_, _) =>
-        {
-            if (diagnosticMode) return;
-            Preferences.Current.BlipAutoConnectDesktop = background.IsChecked == true;
-            Preferences.Save();
-            Interlocked.Exchange(ref nextDesktopBlipAttempt, 0);
-            if (background.IsChecked == true) _ = RefreshBlip();
-        };
-        settings.Children.Add(background);
         var senders = QuickButton("Sender permissions…", () => _ = ChooseLinkSenders());
         senders.IsEnabled = blipSnapshot?.Status.Authenticated == true;
         settings.Children.Add(senders);
         var manage = QuickButton(File.Exists(Path.Combine(standby.ProfileDirectory,"route.json")) ? "Manage handoff…" : "Set up handoff…", () => _ = RelayManager());
         manage.IsEnabled=senders.IsEnabled;
         settings.Children.Add(manage);
-        if (BlipRunning)
-            settings.Children.Add(QuickButton(BlipDesktop ? "Disconnect Blip" : "Stop Blip", () => _ = StopBlip()));
-        else
+        if (!BlipRunning)
             settings.Children.Add(QuickButton("Add Blip engine…", () => _ = ImportBlipEngine()));
         page.Children.Add(settings);
     }
@@ -624,17 +600,6 @@ public sealed partial class MainWindow
     {
         if (busy || diagnosticMode) return;
         await Run("Start Blip engine", async token => { blipSnapshot = null; LinkOpener.ResetSession(); await blip.StartAsync(token); Preferences.Current.BlipSeparateProfile = true; Preferences.Current.BlipAutoConnectDesktop = true; Preferences.Save(); await RefreshBlip(); }); Render();
-    }
-    private async Task StopBlip()
-    {
-        await standby.StopAsync();
-        if (busy || diagnosticMode) return;
-        if (BlipDesktop) { Preferences.Current.BlipAutoConnectDesktop = false; Preferences.Save(); LinkOpener.ResetSession(); await Run("Disconnect desktop Blip", async _ => { await blip.StopAsync(); blipSnapshot = null; }); Render(); return; }
-        var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Stop Blip?", Content = Text("Ongoing transfers may pause. Received files stay on this computer. Syncthing and the separate Blip desktop app keep running."), PrimaryButtonText = "Stop Blip", CloseButtonText = "Keep running", DefaultButton = ContentDialogButton.Close };
-        if (await ShowDialog(dialog) != ContentDialogResult.Primary) return;
-        Preferences.Current.BlipAutoConnectDesktop = false;
-        Preferences.Save();
-        LinkOpener.ResetSession(); await Run("Stop Blip engine", async _ => await blip.StopAsync()); Render();
     }
     private void OpenBlipDownloads()
     {
