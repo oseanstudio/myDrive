@@ -13,7 +13,7 @@ enum PopupViewKind: String, CaseIterable, Identifiable {
         case .sync: return "Syncthing"
         case .syncFiles: return "Sync files"
         case .syncInfo, .syncAttention: return "Syncthing"
-        case .connections: return "SMB Drives"
+        case .connections: return "SMB"
         case .cloud: return "Cloud Drives"
         case .activity: return "Activity"
         case .transfers: return "Blip"

@@ -97,26 +97,18 @@ struct BlipView: View {
                 }
             } else {
                 let account = receiver.account.lowercased()
-                let myDevices = available.filter { accountPart($0.peer) == account }
-                let listed = Set(myDevices.map { $0.peer.lowercased() })
-                let recents = receiver.recentRecipients.filter { $0.archived == nil }
-                unlistedSends(excluding: available.map(\.peer) + recents.map(\.peer))
-                recentRows(recents.filter { !listed.contains($0.peer.lowercased()) }, available: available + receiver.people)
-                if !myDevices.isEmpty {
+                let mine = available.filter { accountPart($0.peer) == account }
+                let contacts = contactGroups(available, excluding: account)
+                unlistedSends(excluding: mine.map(\.peer) + contacts.flatMap { [$0.id + ":"] + $0.devices.map(\.peer) })
+                if !mine.isEmpty {
                     Text("My devices").font(.caption).fontWeight(.semibold)
-                    ForEach(myDevices) { device in
-                        let recent = receiver.recentRecipients.first { $0.peer.caseInsensitiveCompare(device.peer) == .orderedSame }
-                        recipientRow(receiver.deviceName(device), peer: device,
-                                     nickname: recent?.nickname, deviceShortcut: true)
+                    ForEach(mine) { device in
+                        recipientRow(deviceTitle(device, among: mine), peer: device, deviceShortcut: true)
                     }
                 }
-                let seen = listed.union(recents.map { $0.peer.lowercased() })
-                let others = available.filter { !seen.contains($0.peer.lowercased()) }
-                if !others.isEmpty {
-                    Text("Other devices").font(.caption).fontWeight(.semibold)
-                    ForEach(others) { device in
-                        recipientRow(receiver.recipientLabel(device), peer: device, removing: device.peer)
-                    }
+                if !contacts.isEmpty {
+                    Text("People").font(.caption).fontWeight(.semibold)
+                    ForEach(contacts) { group in contactRow(group) }
                 }
                 archivedRecipients
             }
@@ -140,30 +132,55 @@ struct BlipView: View {
         }
     }
 
-    @ViewBuilder private func recentRows(_ recents: [BlipRecentRecipient], available: [BlipPeer]) -> some View {
-        if !recents.isEmpty {
-            Text("Recent recipients").font(.caption).fontWeight(.semibold)
-            let groups = Dictionary(grouping: recents) { accountPart($0.peer) }
-            var seen = Set<String>()
-            let order = recents.map { accountPart($0.peer) }.filter { seen.insert($0).inserted }
-            ForEach(order, id: \.self) { account in
-                let entries = groups[account] ?? []
-                if let first = entries.first {
-                    let grouped = entries.count > 1
-                    let own = account.caseInsensitiveCompare(receiver.account) == .orderedSame
-                    let person = own ? "Your devices" :
-                        firstName(receiver.personName(BlipPeer(peer: first.peer, name: "")), first.fallbackLabel)
-                    if grouped {
-                        recipientRow(person, peer: nil, removing: account, nickname: first.person_nickname, person: true)
-                    }
-                    ForEach(entries) { entry in
-                        let device = available.first { $0.peer.caseInsensitiveCompare(entry.peer) == .orderedSame }
-                        let known = device ?? receiver.peers.first { $0.peer.caseInsensitiveCompare(entry.peer) == .orderedSame }
-                            ?? BlipPeer(peer: entry.peer, name: "")
-                        let name = grouped ? receiver.deviceName(known) : receiver.recipientLabel(known)
-                        recipientRow(name, peer: device, removing: entry.peer, nickname: entry.nickname)
-                            .padding(.leading, grouped ? 12 : 0)
-                    }
+    private struct ContactGroup: Identifiable {
+        let id: String
+        let name: String
+        let person: BlipPeer?
+        let devices: [BlipPeer]
+    }
+
+    private func contactGroups(_ devices: [BlipPeer], excluding own: String) -> [ContactGroup] {
+        let people = receiver.people.filter { $0.isPerson && !receiver.isArchived($0) }
+        let recent = receiver.recentRecipients.filter { $0.archived == nil }
+        let keys = (recent.map(\.peer) + people.map(\.peer) + devices.map(\.peer)).map(accountPart)
+        var seen = Set<String>()
+        return keys.compactMap { key in
+            guard !key.isEmpty, key != own, seen.insert(key).inserted else { return nil }
+            let person = people.first { accountPart($0.peer) == key }
+            let members = devices.filter { accountPart($0.peer) == key }
+            let saved = recent.first { accountPart($0.peer) == key }
+            let target = person ?? members.first ?? BlipPeer(peer: key + ":", name: "")
+            guard !receiver.isArchived(BlipPeer(peer: key + ":", name: "")) else { return nil }
+            let name = receiver.personName(target) ?? saved?.fallbackLabel ?? "Contact " + String(key.suffix(6))
+            return ContactGroup(id: key, name: name, person: person, devices: members)
+        }
+    }
+
+    private func deviceTitle(_ device: BlipPeer, among devices: [BlipPeer]) -> String {
+        let name = receiver.deviceName(device)
+        if ["", "Desktop", "Laptop", "Phone", "Tablet", "Device"].contains(name) {
+            return (name == "Phone" || name == "Tablet" ? name : "Device") + " " + String(device.peer.suffix(6))
+        }
+        return devices.contains { $0.peer != device.peer && receiver.deviceName($0) == name }
+            ? name + " · " + String(device.peer.suffix(6)) : name
+    }
+
+    @ViewBuilder private func contactRow(_ group: ContactGroup) -> some View {
+        if group.devices.isEmpty {
+            recipientRow(group.name, peer: group.person, removing: group.id + ":", person: true)
+        } else if group.devices.count == 1, group.person == nil, let device = group.devices.first {
+            recipientRow(group.name, peer: device, removing: device.peer, detail: deviceTitle(device, among: group.devices))
+        } else {
+            DisclosureGroup {
+                ForEach(group.devices) { device in
+                    recipientRow(deviceTitle(device, among: group.devices), peer: device, removing: device.peer)
+                }
+            } label: {
+                if let person = group.person {
+                    recipientRow(group.name, peer: person, removing: person.peer, person: true)
+                } else {
+                    HStack { Text(group.name).lineLimit(1); Spacer(); Text("\(group.devices.count) devices").foregroundStyle(.secondary) }
+                        .font(.system(size: 12)).frame(minHeight: 27)
                 }
             }
         }

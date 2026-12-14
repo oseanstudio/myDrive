@@ -126,10 +126,6 @@ private struct BlipSettingsView: View {
             .accessibilityLabel("Change Blip download folder")
             .accessibilityValue(receiver.downloadDirectory.path)
             .help(receiver.downloadDirectory.path)
-            Toggle("Open approved senders’ links automatically",
-                   isOn: Binding(get: { receiver.autoOpen }, set: receiver.setAutoOpen))
-            Toggle("Keep Blip available in the background",
-                   isOn: Binding(get: { receiver.backgroundEnabled }, set: receiver.setBackground))
             HandoffSettings(receiver: receiver)
             DisclosureGroup("Sender permissions") {
                 BlipSenderPermissionsView(receiver: receiver)

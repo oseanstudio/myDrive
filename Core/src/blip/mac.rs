@@ -186,7 +186,7 @@ fn received_directory(home: &Path) -> (PathBuf, bool) {
         });
     match custom {
         Some(path) => (path, true),
-        None => (home.join("Downloads/myDrive"), false),
+        None => (home.join("Downloads"), false),
     }
 }
 
@@ -550,7 +550,7 @@ mod tests {
             2,
             &[
                 string(1, "Studio.webloc"),
-                string(2, "downloads:myDrive/Studio 2.webloc"),
+                string(2, "downloads:Studio 2.webloc"),
             ]
             .concat(),
         );
@@ -657,7 +657,7 @@ mod tests {
         assert!(!session.inbox.join(ID).exists());
         let after = session.snapshot().unwrap().poll();
         assert_eq!(after["transfers"][0]["transfer_id"], ID);
-        let link = home().unwrap().join("Downloads/myDrive/Studio 2.webloc");
+        let link = home().unwrap().join("Downloads/Studio 2.webloc");
         assert_eq!(after["transfers"][0]["item_names"][0], "Studio.webloc");
         assert_eq!(after["transfers"][0]["link_files"][0], json!(link));
         assert_eq!(fs::read_to_string(registration).unwrap(), DEVICE);

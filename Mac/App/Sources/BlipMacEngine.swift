@@ -21,7 +21,7 @@ enum BlipMacPaths {
         FileManager.default.temporaryDirectory.appendingPathComponent("mdblip", isDirectory: true)
     }
     static var defaultReceivedDirectory: URL {
-        URL.downloadsDirectory.appendingPathComponent("myDrive", isDirectory: true)
+        URL.downloadsDirectory
     }
 }
 
