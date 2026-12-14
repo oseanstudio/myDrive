@@ -928,9 +928,8 @@ fn command(args: &Arguments) -> Result<Value> {
         _ => {}
     }
     let expected = match args.command.as_str() {
-        "activity" | "retry" | "cancel" | "publish-name" | "send-owned" => {
-            Some(input_value(None, 128, "sign_in_required")?)
-        }
+        "activity" | "retry" | "cancel" | "publish-name" | "rename-device" | "rename-account"
+        | "send-owned" => Some(input_value(None, 128, "sign_in_required")?),
         _ => None,
     };
     client_command(&session, args, None, expected.as_deref().map(str::trim))
@@ -966,6 +965,36 @@ fn client_command(
         "retry" if authenticated => activity::retry(session, args, snapshot)?,
         "cancel" if authenticated => session.cancel_send(args, &snapshot)?,
         "publish-name" if authenticated => session.publish_name(args, &snapshot)?,
+        "rename-device" | "rename-account" if authenticated && owner.is_some() && args.execute => {
+            let name = args
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| state::registered_device_name(n) && state::safe_text(n, 100))
+                .ok_or("invalid_device_name")?;
+            if args.command == "rename-account" && args.peer.is_none() {
+                // Leave the optional search visibility setting untouched.
+                session.dispatch("UpdateUser", string(1, name))?;
+            } else if args.command == "rename-device" {
+                let peer = args.peer.as_deref().ok_or("invalid_peer")?;
+                let (user, device) = state::peer_id(peer).ok_or("invalid_peer")?;
+                if snapshot.status["user_id"] != user
+                    || !snapshot
+                        .devices
+                        .iter()
+                        .any(|d| d["peer"] == peer && d["history"] == false)
+                {
+                    return Err("invalid_peer");
+                }
+                session.dispatch(
+                    "UpdateDevice",
+                    [string(1, device), string(2, name)].concat(),
+                )?;
+            } else {
+                return Err("invalid_command");
+            }
+            json!({"ok":true,"status":"requested"})
+        }
         "accept" | "accept-manual" if authenticated => session.accept(args, snapshot)?,
         "search" if authenticated => session.search(&snapshot.status, input)?,
         "search-clear" if authenticated => {
