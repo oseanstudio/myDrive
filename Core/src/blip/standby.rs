@@ -1,5 +1,5 @@
-//! An auxiliary device on the destination's account. Only take invitations
-//! from pinned devices after the primary has been visibly offline for a grace period.
+//! An auxiliary receiver for invitations from pinned devices. Allow direct
+//! receipt first, but bound the effect of stale presence on phone links.
 use super::{activity, state, uuid, Arguments, Result, Session};
 use crate::relay;
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,23 @@ impl Route {
                 .preferred
                 .as_deref()
                 .is_none_or(|peer| presence(devices, peer) == Some(false))
+    }
+
+    fn delay(&self, devices: &[Value], invitation: &Value) -> Option<u64> {
+        if self.can_receive(devices) {
+            return Some(0);
+        }
+        // Wi-Fi loss need not immediately change Blip presence. Only the
+        // preferred receiver can take a still-unanswered link in that case.
+        if self.preferred.is_none()
+            && invitation["link_only"] == true
+            && devices
+                .iter()
+                .any(|d| d["peer"] == self.destination && d["history"] == false)
+        {
+            return Some(4);
+        }
+        None
     }
 
     fn allows(&self, source: &str, approved: &[Value]) -> bool {
@@ -129,6 +146,31 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
     super::create_plain_directory(&journal)?;
     let mut waiting = 0;
     let mut action = None;
+    {
+        for t in snapshot.transfers.iter().filter(|t| super::waiting(t)) {
+            let source = t["peer"].as_str().unwrap_or("");
+            let Some(id) = t["transfer_id"].as_str().filter(|s| uuid(s)) else {
+                continue;
+            };
+            if route.delay(&snapshot.devices, t).is_none()
+                || !route.allows(source, approved)
+                || journal.join(id).exists()
+            {
+                continue;
+            }
+            save(
+                &journal.join(id),
+                &Job {
+                    source: source.into(),
+                    destination: route.destination.clone(),
+                    receiver: route.receiver.clone(),
+                    first_seen: now,
+                    claimed: false,
+                    send_id: String::new(),
+                },
+            )?;
+        }
+    }
     // A record is written before acceptance and before dispatch. A restart can
     // recover from either boundary without sending a second copy.
     for entry in fs::read_dir(&journal).map_err(|_| "profile_unavailable")? {
@@ -164,7 +206,10 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
                 continue;
             }
         }
-        if !job.claimed && (!can_receive || !incoming.is_some_and(super::waiting)) {
+        let delay = incoming
+            .filter(|t| super::waiting(t))
+            .and_then(|t| route.delay(&snapshot.devices, t));
+        if !job.claimed && (delay.is_none() || !route.allows(&job.source, approved)) {
             fs::remove_file(&record).map_err(|_| "profile_unavailable")?;
             continue;
         }
@@ -173,7 +218,26 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
             continue;
         }
         let Some(t) = incoming else { continue };
-        if super::waiting(t) && can_receive && now.saturating_sub(job.first_seen) >= 5 {
+        if delay.is_some_and(|secs| now.saturating_sub(job.first_seen) >= secs) {
+            // The invitation may have been withdrawn during journal I/O.
+            let fresh = session.snapshot()?;
+            if activity::owner(&fresh) != route.receiver
+                || fresh.status["native_auto_accept_disabled"] != true
+            {
+                return Err("sign_in_required");
+            }
+            let Some(invite) = fresh
+                .transfer(id)
+                .filter(|t| t["peer"] == job.source && super::waiting(t))
+            else {
+                continue;
+            };
+            if !route
+                .delay(&fresh.devices, invite)
+                .is_some_and(|secs| now.saturating_sub(job.first_seen) >= secs)
+            {
+                continue;
+            }
             job.claimed = true;
             save(&record, &job)?;
             session.request_acceptance(id, true)?;
@@ -203,29 +267,6 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
             }
             session.send(&args, fresh)?;
             action = Some("send");
-        }
-    }
-    if can_receive {
-        for t in snapshot.transfers.iter().filter(|t| super::waiting(t)) {
-            let source = t["peer"].as_str().unwrap_or("");
-            let Some(id) = t["transfer_id"].as_str().filter(|s| uuid(s)) else {
-                continue;
-            };
-            if !route.allows(source, approved) || journal.join(id).exists() {
-                continue;
-            }
-            save(
-                &journal.join(id),
-                &Job {
-                    source: source.into(),
-                    destination: route.destination.clone(),
-                    receiver: route.receiver.clone(),
-                    first_seen: now,
-                    claimed: false,
-                    send_id: String::new(),
-                },
-            )?;
-            waiting += 1;
         }
     }
     Ok(
@@ -291,6 +332,54 @@ mod tests {
         assert!(!route.valid(&route.receiver, &route.primary));
         route.destination = peer(&other);
         assert!(!route.valid(&route.receiver, &route.primary));
+    }
+
+    #[test]
+    fn offline_is_immediate_and_stale_direct_presence_only_delays_links() {
+        let user = super::super::random_id().unwrap();
+        let mut route = Route {
+            primary: peer(&user),
+            receiver: peer(&user),
+            destination: peer(&user),
+            sources: vec![],
+            preferred: None,
+        };
+        let link = json!({"link_only":true});
+        let file = json!({"link_only":false});
+        let online = json!({"peer":route.destination,"history":false,"online":true});
+        let offline = json!({"peer":route.destination,"history":false,"online":false});
+        assert_eq!(route.delay(&[offline.clone()], &link), Some(0));
+        assert_eq!(route.delay(&[offline.clone()], &file), Some(0));
+        assert_eq!(route.delay(&[online.clone()], &link), Some(4));
+        assert_eq!(route.delay(&[online.clone()], &file), None);
+        assert_eq!(route.delay(&[], &link), None);
+        assert_eq!(
+            route.delay(&[json!({"peer":route.destination,"history":true})], &link),
+            None
+        );
+        let first = peer(&user);
+        route.preferred = Some(first.clone());
+        assert_eq!(route.delay(&[online], &link), None);
+        assert_eq!(
+            route.delay(
+                &[
+                    offline.clone(),
+                    json!({"peer":first,"history":false,"online":true})
+                ],
+                &link
+            ),
+            None
+        );
+        assert_eq!(
+            route.delay(
+                &[
+                    offline,
+                    json!({"peer":first,"history":false,"online":false})
+                ],
+                &link
+            ),
+            Some(0)
+        );
     }
 
     #[test]
