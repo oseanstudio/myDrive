@@ -14,6 +14,8 @@ struct Route {
     receiver: String,
     destination: String,
     sources: Vec<String>,
+    #[serde(default)]
+    preferred: Option<String>,
 }
 
 impl Route {
@@ -26,6 +28,19 @@ impl Route {
             && self.receiver == owner
             && owner != self.destination
             && state::peer_id(&self.destination).is_some_and(|(u, _)| u == user)
+            && self.preferred.as_deref().is_none_or(|p| {
+                p != owner
+                    && p != self.destination
+                    && state::peer_id(p).is_some_and(|(u, _)| u == user)
+            })
+    }
+
+    fn can_receive(&self, devices: &[Value]) -> bool {
+        presence(devices, &self.destination) == Some(false)
+            && self
+                .preferred
+                .as_deref()
+                .is_none_or(|peer| presence(devices, peer) == Some(false))
     }
 
     fn allows(&self, source: &str, approved: &[Value]) -> bool {
@@ -45,6 +60,13 @@ struct Job {
     first_seen: u64,
     claimed: bool,
     send_id: String,
+}
+
+fn presence(devices: &[Value], peer: &str) -> Option<bool> {
+    devices
+        .iter()
+        .find(|d| d["peer"] == peer && d["history"] == false)
+        .and_then(|d| d["online"].as_bool())
 }
 
 fn complete(t: &Value) -> bool {
@@ -97,11 +119,8 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
         super::mac::configure_receive(session)?;
         return Err("receive_policy_unconfirmed");
     }
-    let online = snapshot
-        .devices
-        .iter()
-        .find(|d| d["peer"] == route.destination && d["history"] == false)
-        .and_then(|d| d["online"].as_bool());
+    let online = presence(&snapshot.devices, &route.destination);
+    let can_receive = route.can_receive(&snapshot.devices);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -145,7 +164,7 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
                 continue;
             }
         }
-        if !job.claimed && (online != Some(false) || !incoming.is_some_and(super::waiting)) {
+        if !job.claimed && (!can_receive || !incoming.is_some_and(super::waiting)) {
             fs::remove_file(&record).map_err(|_| "profile_unavailable")?;
             continue;
         }
@@ -154,7 +173,7 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
             continue;
         }
         let Some(t) = incoming else { continue };
-        if super::waiting(t) && online == Some(false) && now.saturating_sub(job.first_seen) >= 5 {
+        if super::waiting(t) && can_receive && now.saturating_sub(job.first_seen) >= 5 {
             job.claimed = true;
             save(&record, &job)?;
             session.request_acceptance(id, true)?;
@@ -186,7 +205,7 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
             action = Some("send");
         }
     }
-    if online == Some(false) {
+    if can_receive {
         for t in snapshot.transfers.iter().filter(|t| super::waiting(t)) {
             let source = t["peer"].as_str().unwrap_or("");
             let Some(id) = t["transfer_id"].as_str().filter(|s| uuid(s)) else {
@@ -209,7 +228,9 @@ pub(super) fn tick(session: &Session, request: &Value) -> Result<Value> {
             waiting += 1;
         }
     }
-    Ok(json!({"ok":true, "waiting":waiting, "action":action, "online":online}))
+    Ok(
+        json!({"ok":true, "waiting":waiting, "action":action, "online":online,"can_receive":can_receive}),
+    )
 }
 
 #[cfg(test)]
@@ -230,8 +251,36 @@ mod tests {
             receiver: peer(&user),
             destination: peer(&user),
             sources: vec![source.clone()],
+            preferred: None,
         };
+        let offline = json!({"peer":route.destination,"history":false,"online":false});
+        assert!(!route.can_receive(&[]));
+        assert!(route.can_receive(std::slice::from_ref(&offline)));
         assert!(route.valid(&route.receiver, &route.primary));
+        route.preferred = Some(peer(&other));
+        assert!(!route.valid(&route.receiver, &route.primary));
+        route.preferred = Some(route.destination.clone());
+        assert!(!route.valid(&route.receiver, &route.primary));
+        let first = peer(&user);
+        route.preferred = Some(first.clone());
+        assert!(route.valid(&route.receiver, &route.primary));
+        assert!(!route.can_receive(std::slice::from_ref(&offline)));
+        for (history, online, allowed) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let priority = json!({"peer":first,"online":online,"history":history});
+            assert_eq!(
+                route.can_receive(&[offline.clone(), priority.clone()]),
+                allowed
+            );
+            assert!(!route.can_receive(&[priority.clone()]));
+            assert!(!route.can_receive(&[
+                json!({"peer":route.destination,"online":true,"history":false}),
+                priority
+            ]));
+        }
         assert!(!route.valid(&peer(&user), &route.primary));
         assert!(!route.valid(&route.receiver, &peer(&other)));
         assert!(route.allows(&source, &[json!(source)]));
