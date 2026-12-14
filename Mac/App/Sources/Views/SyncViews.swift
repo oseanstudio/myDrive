@@ -5,11 +5,18 @@ import SwiftUI
 struct SyncView: View {
     @EnvironmentObject var app: AppState
 
+    @State private var reviewOffers = false
+
     var body: some View {
         LazyVStack(spacing: 4) {
             statusHeader
             if !app.syncFolderOffers.isEmpty {
-                incomingFolders
+                DisclosureGroup(isExpanded: $reviewOffers) {
+                    incomingFolders
+                } label: {
+                    Label(app.syncFolderOffers.count == 1 ? "1 incoming folder" : "\(app.syncFolderOffers.count) incoming folders", systemImage: "folder.badge.plus")
+                        .font(.system(size: 12, weight: .medium))
+                }.padding(.vertical, 4)
             }
             if let failure = app.syncFolderOfferError, app.snapshotError == nil {
                 Text("Couldn’t check for incoming folders.")
@@ -52,7 +59,6 @@ struct SyncView: View {
 
     private var incomingFolders: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Incoming folders").font(.system(size: 12, weight: .semibold))
             ForEach(app.syncFolderOffers) { offer in
                 HStack(spacing: 6) {
                     Image(systemName: "folder.badge.plus").foregroundStyle(Color.accentColor)

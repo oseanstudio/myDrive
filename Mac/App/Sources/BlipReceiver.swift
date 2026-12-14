@@ -50,8 +50,8 @@ struct BlipQueuedSend: Codable, Identifiable {
     private var transfersOwner = ""
     @Published var problem: String?
     @Published private(set) var policy = BlipPolicy()
-    @Published var autoOpen = PrefStore.shared.preferences.blipAutoOpenLinks
-    @Published private(set) var backgroundEnabled = PrefStore.shared.preferences.blipBackgroundReceiving ?? true
+    @Published var autoOpen = true
+    @Published private(set) var backgroundEnabled = true
     @Published private(set) var customDownloadDirectory = PrefStore.shared.preferences.blipDownloadDirectory
     var downloadDirectory: URL {
         customDownloadDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -60,7 +60,7 @@ struct BlipQueuedSend: Codable, Identifiable {
     var receivedDirectoryRoots: [URL] {
         let previous = (PrefStore.shared.preferences.previousBlipDownloadDirectories ?? [])
             .map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let roots = [downloadDirectory] + previous + [BlipMacPaths.defaultReceivedDirectory]
+        let roots = [downloadDirectory] + previous + [BlipMacPaths.defaultReceivedDirectory, URL.downloadsDirectory.appendingPathComponent("myDrive", isDirectory: true)]
         var seen = Set<URL>()
         return roots.filter { seen.insert($0).inserted }
     }

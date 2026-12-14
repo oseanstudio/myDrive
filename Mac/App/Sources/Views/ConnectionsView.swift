@@ -4,66 +4,50 @@ import SwiftUI
 
 struct ConnectionsView: View {
     @EnvironmentObject var app: AppState
-    @State private var showsTailDevices = false
-
     var body: some View {
         if let state = app.storageBrowse {
             StorageFilesView(state: state)
         } else {
             LazyVStack(spacing: 6) {
                 HStack {
-                    sectionHeader("Shared from this computer")
+                    sectionHeader("Network drives")
+                    if !app.smbTailDevices.isEmpty {
+                        Menu("Devices") {
+                            ForEach(app.smbTailDevices) { device in
+                                if let url = device.url {
+                                    Button(device.online ? device.name : device.name + " · Offline") {
+                                        NSWorkspace.shared.open(url)
+                                    }.disabled(!device.online)
+                                }
+                            }
+                        }.fixedSize()
+                    }
                     Button("Share folder…") { app.createPrivateShare() }
-                        .controlSize(.small)
-                }
-                if app.hostedSmbShares.isEmpty {
-                    Text("No folders shared from this computer.").font(.system(size: 11)).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                ForEach(app.hostedSmbShares, id: \.name) { share in
-                    Button("\(share.name) · \(share.writable ? "Read and write" : "Read-only")") { app.showPrivateShare(share) }
-                        .help(share.folder ?? share.address)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if !app.hostedSmbShares.isEmpty {
-                    Button("Stop all sharing…") { app.managePrivateShares() }
-                        .controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Divider()
-                sectionHeader("Network drives")
-                if app.mounts.isEmpty {
-                    Text("No SMB drives are mounted right now.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 4)
-                } else {
+                }.controlSize(.small)
+                if !app.mounts.isEmpty {
                     ForEach(app.mounts) { mount in
                         MountRow(mount: mount)
                     }
                 }
-                Divider()
-                sectionHeader("Saved SMB shares")
                 let shares = app.bookmarks.filter { $0.protocolKind == "smb" }
-                if shares.isEmpty {
-                    Text("No saved SMB shares.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 4)
-                } else {
-                    ForEach(shares) { bookmark in
-                        BookmarkRow(bookmark: bookmark)
+                if !shares.isEmpty {
+                    sectionHeader("Saved")
+                    ForEach(shares) { bookmark in BookmarkRow(bookmark: bookmark) }
+                }
+                if !app.hostedSmbShares.isEmpty {
+                    HStack {
+                        sectionHeader("Shared by you")
+                        Button("Manage…") { app.managePrivateShares() }.controlSize(.small)
+                    }
+                    ForEach(app.hostedSmbShares, id: \.name) { share in
+                        Button(share.name) { app.showPrivateShare(share) }
+                            .help(share.folder ?? share.address)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                if !app.smbTailDevices.isEmpty {
-                    Divider()
-                    DisclosureGroup("Tailnet devices", isExpanded: $showsTailDevices) {
-                        ForEach(app.smbTailDevices) { device in
-                            if let url = device.url {
-                                Link(device.online ? device.name : device.name + " · Offline", destination: url)
-                                    .disabled(!device.online).frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }.font(.system(size: 12))
+                if app.mounts.isEmpty && shares.isEmpty && app.hostedSmbShares.isEmpty {
+                    Text("No drives yet. Use + to connect.").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .task {
