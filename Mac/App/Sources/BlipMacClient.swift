@@ -14,7 +14,7 @@ import Foundation
         return result
     }
 
-    func poll() async throws -> JSON {
+    func poll(checkHandoff: Bool = false) async throws -> JSON {
         if process?.isRunning != true {
             stop()
             let child = Process()
@@ -33,7 +33,7 @@ import Foundation
         guard let input, let output else { throw Self.invalidReply }
         let bytes: Data
         do {
-            try input.write(contentsOf: Data("POLL\n".utf8))
+            try input.write(contentsOf: Data((checkHandoff ? "POLL_HANDOFF\n" : "POLL\n").utf8))
             bytes = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .utility).async {
                     do { continuation.resume(returning: try Self.readReply(output)) }
