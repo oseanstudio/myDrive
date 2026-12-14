@@ -380,10 +380,14 @@ struct BlipQueuedSend: Codable, Identifiable {
     func start() {
         guard task == nil else { return }
         task = Task { [weak self] in
+            var nextFull = ContinuousClock.now
             while !Task.isCancelled {
-                await self?.refresh()
+                let fast = self?.adapterAvailable == true && UserDefaults.standard.bool(forKey: "BlipUseDestination")
+                let invitationsOnly = fast && ContinuousClock.now < nextFull
+                if !invitationsOnly { nextFull = .now + .seconds(2) }
+                await self?.refresh(invitationsOnly: invitationsOnly)
                 let delay = self?.adapterAvailable == true || self?.backgroundInput != nil ? 2 : 10
-                try? await Task.sleep(for: .seconds(delay))
+                try? await Task.sleep(for: fast ? .milliseconds(180) : .seconds(delay))
             }
         }
     }
@@ -530,13 +534,18 @@ struct BlipQueuedSend: Codable, Identifiable {
         if enabled && activity == nil {activity=ProcessInfo.processInfo.beginActivity(options:.userInitiatedAllowingIdleSystemSleep,reason:"Watch for incoming Blip transfers")}
         if !enabled,let activity {ProcessInfo.processInfo.endActivity(activity);self.activity=nil}
     }
-    func refresh() async {
+    func refresh() async { await refresh(invitationsOnly: false) }
+    private func refresh(invitationsOnly: Bool) async {
         guard !refreshing else { return }; refreshing = true; defer { refreshing = false }
         ensureBackground()
         let value: JSON
         do {
             value = try await client.poll()
             guard !Task.isCancelled else { return }
+            // Do not rebuild history or run unrelated relay work on idle fast polls.
+            if invitationsOnly && !value.array("transfers").compactMap({ $0 as? JSON }).contains(where: {
+                $0.str("direction") == "Incoming" && $0.str("status") == "Invited" && !$0.bool("dismissed") && !$0.bool("has_error")
+            }) { return }
             adapterAvailable = true
         } catch is BlipMacClient.Unavailable {
             guard !Task.isCancelled else { return }
