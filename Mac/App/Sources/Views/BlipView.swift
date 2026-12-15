@@ -34,8 +34,7 @@ struct BlipView: View {
                 Text(problem).font(.system(size: 11)).foregroundStyle(.red)
             }
             let live = receiver.transfers.filter { $0.direction == "Incoming" && $0.isLive && $0.id != incomingNoticeID }
-            let recentFailures = receiver.transfers.filter { $0.direction == "Incoming" && !$0.isLive &&
-                $0.has_error && $0.dismissed != true && $0.id != incomingNoticeID }
+            let recentFailures = receiver.transfers.filter { $0.failedIncoming && $0.dismissed != true && $0.id != incomingNoticeID }
                 .sorted { ($0.updated_at ?? 0) > ($1.updated_at ?? 0) }
             ForEach(live + Array(recentFailures.prefix(3))) { transfer in
                 liveTransfer(transfer)
@@ -461,7 +460,10 @@ struct BlipView: View {
                 BlipReceiveProgress(transfer: transfer, starting: transfer.pending && receiver.receiving.contains(transfer.id))
             }
             Spacer(minLength: 6)
-            if transfer.pending && !receiver.receiving.contains(transfer.id) {
+            if transfer.failedIncoming {
+                Button("Dismiss") { receiver.dismissFailure(transfer) }.controlSize(.small)
+                    .help("Hide this error without deleting files")
+            } else if transfer.pending && !receiver.receiving.contains(transfer.id) {
                 Button("Receive") { receiver.receive(transfer) }.controlSize(.small)
             }
         }.frame(minHeight: 44)

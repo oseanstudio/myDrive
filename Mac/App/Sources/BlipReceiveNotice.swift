@@ -53,7 +53,7 @@ private final class BlipNoticePanel: NSPanel {
     }
 
     func canShow(_ id: String) -> Bool {
-        !dismissed.contains(id) && receiver.transfers.contains(where: { $0.id == id })
+        !dismissed.contains(id) && receiver.transfers.contains(where: { $0.id == id && !$0.revokedInvitation && $0.dismissed != true })
     }
 
     func show(_ id: String) {
@@ -140,7 +140,7 @@ private final class BlipNoticePanel: NSPanel {
         return visible
     }
 
-    func dismissOpenedLink(_ transferID: String) {
+    func resolveNotice(_ transferID: String) {
         dismissed.insert(transferID)
         waiting.removeAll { $0 == transferID }
         if id == transferID { dismiss(showNext: true) }
@@ -211,7 +211,10 @@ struct BlipReceiveNoticeView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 0)
-            Button(action: onDismiss) {
+            Button {
+                if transfer.failedIncoming { receiver.dismissFailure(transfer) }
+                onDismiss()
+            } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
                     .frame(width: 24, height: 24).contentShape(Rectangle())
             }

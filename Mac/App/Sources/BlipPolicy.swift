@@ -77,7 +77,13 @@ struct BlipTransfer: Identifiable, Codable, Equatable {
         }
         return "\(bytes.formatted()) / \(total.formatted()) bytes received · \(max(0, total - bytes).formatted()) remaining"
     }
+    var revokedInvitation: Bool {
+        direction == "Incoming" && status == "Cancelled" &&
+            (error_code == 402 || error_message?.lowercased() == "user revoked invite")
+    }
+    var failedIncoming: Bool { direction == "Incoming" && has_error && !isLive && !revokedInvitation }
     var failureLabel: String {
+        if revokedInvitation { return "The sender withdrew this invitation." }
         if let error_message, !error_message.isEmpty {
             return error_message + (error_code.map { " (Blip code \($0))" } ?? "")
         }
@@ -261,8 +267,18 @@ final class BlipClaims {
         try claim(owner + ":opened:" + transfer.id.lowercased())
     }
 
+    func dismissFailure(_ transfer: BlipTransfer, owner: String) throws {
+        guard !owner.isEmpty, transfer.failedIncoming else { return }
+        try claim(owner + ":failed:" + transfer.id.lowercased())
+    }
+
+    func failureDismissed(_ transfer: BlipTransfer, owner: String) -> Bool {
+        transfer.failedIncoming && contains(owner + ":failed:" + transfer.id.lowercased())
+    }
+
     func shouldNotify(_ transfer: BlipTransfer, owner: String) -> Bool {
         guard transfer.direction == "Incoming", transfer.dismissed != true,
+              !transfer.revokedInvitation, !failureDismissed(transfer, owner: owner),
               !handledLink(transfer, owner: owner) else { return false }
         return !transfer.confirmed || transfer.link_only != true || !contains(owner + ":skip:" + transfer.id)
     }

@@ -71,6 +71,17 @@ import Foundation
         let ledger=root.appendingPathComponent("claims.json"), claims=try BlipClaims(ledger)
         let first = try claims.claim("fixture-claim"), repeated = try BlipClaims(ledger).claim("fixture-claim")
         precondition(first && !repeated)
+        var revoked = BlipTransfer(transfer_id: UUID().uuidString, peer: peer, direction: "Incoming", status: "Cancelled", completed: false, has_error: true, link_files: [], link_only: true)
+        revoked.error_code = 402
+        precondition(revoked.revokedInvitation && !revoked.failedIncoming && !claims.shouldNotify(revoked, owner: account))
+        var failed = revoked
+        failed.error_code = 503
+        precondition(failed.failedIncoming && claims.shouldNotify(failed, owner: account))
+        try claims.dismissFailure(failed, owner: account)
+        let restoredClaims = try BlipClaims(ledger)
+        precondition(!restoredClaims.shouldNotify(failed, owner: account))
+        precondition(restoredClaims.shouldNotify(failed, owner: device))
+        precondition(restoredClaims.shouldNotify(incoming, owner: account))
         precondition(claims.shouldNotify(complete, owner: account))
         try claims.recordOpenedLink(complete, owner: account)
         let restarted = try BlipClaims(ledger)

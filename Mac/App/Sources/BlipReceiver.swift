@@ -9,7 +9,7 @@ enum BlipReceiverError: LocalizedError {
 }
 
 extension Notification.Name {
-    static let myDriveBlipLinkOpened = Notification.Name("io.mydrive.blip.linkOpened")
+    static let myDriveBlipNoticeResolved = Notification.Name("io.mydrive.blip.noticeResolved")
     static let myDriveIncomingBlip = Notification.Name("io.mydrive.blip.incoming")
 }
 
@@ -127,6 +127,15 @@ struct BlipQueuedSend: Codable, Identifiable {
     var recipientOwner: String { selfPeer }
     var recentActivityTransfers: [BlipTransfer] { connected && selfPeer == transfersOwner ? transfers : [] }
     var outboxDirectory: URL { root.appendingPathComponent("outbox", isDirectory: true) }
+
+    func dismissFailure(_ transfer: BlipTransfer) {
+        guard transfer.failedIncoming, transfersOwner == selfPeer, !selfPeer.isEmpty,
+              let claims, let index = transfers.firstIndex(where: { $0.id == transfer.id && $0.failedIncoming }) else { return }
+        do {
+            try claims.dismissFailure(transfer, owner: selfPeer)
+            transfers[index].dismissed = true
+        } catch { problem = "Could not save the dismissal." }
+    }
 
     func reportSend(_ message: String) { sendMessage = message }
 
@@ -364,7 +373,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                     if opened.insert(link).inserted && !NSWorkspace.shared.open(link) { allOpened = false }
                 } else { allOpened = false }
             }
-            if allOpened { NotificationCenter.default.post(name: .myDriveBlipLinkOpened, object: id) }
+            if allOpened { NotificationCenter.default.post(name: .myDriveBlipNoticeResolved, object: id) }
         default: break
         }
     }
@@ -662,9 +671,10 @@ struct BlipQueuedSend: Codable, Identifiable {
             let nextTransfers = rawTransfers.filter {
                 !sameAccount($0.peer, account) || ($0.item_names?.count != 1 || $0.item_names?.first?.hasPrefix("mydrive-relay-v1.") != true)
             }.map { transfer in
-                guard transfer.direction == "Incoming", transfer.has_error,
-                      let before = previous[transfer.id]?.first(where: { $0.peer == transfer.peer }) else { return transfer }
                 var value = transfer
+                if claims?.failureDismissed(transfer, owner: identity) == true { value.dismissed = true }
+                guard transfer.direction == "Incoming", transfer.has_error,
+                      let before = previous[transfer.id]?.first(where: { $0.peer == transfer.peer }) else { return value }
                 if (value.total_bytes ?? 0) <= 0 { value.total_bytes = before.total_bytes }
                 if value.item_names?.isEmpty != false { value.item_names = before.item_names }
                 return value
@@ -712,6 +722,12 @@ struct BlipQueuedSend: Codable, Identifiable {
                 let changed = noticeStates[transfer.id] != state
                 noticeStates[transfer.id]=state
                 let live = !transfer.has_error && ["Invited","Pending","Active","Paused","ResumeRequested"].contains(transfer.status)
+                if transfer.revokedInvitation {
+                    if changed && !baseline {
+                        NotificationCenter.default.post(name: .myDriveBlipNoticeResolved, object: transfer.id)
+                    }
+                    continue
+                }
                 if changed && (!baseline || live) && claims.shouldNotify(transfer, owner: identity) {
                     NotificationCenter.default.post(name:.myDriveIncomingBlip,object:transfer.id)
                 }
@@ -758,7 +774,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                 }
                 if openedLink && allOpened {
                     try claims.recordOpenedLink(transfer, owner: identity)
-                    NotificationCenter.default.post(name: .myDriveBlipLinkOpened, object: transfer.id)
+                    NotificationCenter.default.post(name: .myDriveBlipNoticeResolved, object: transfer.id)
                 }
             }
         } catch { problem = error.localizedDescription; state = "Blip needs attention"; session = "";selfPeer="";setActivity(false) }
