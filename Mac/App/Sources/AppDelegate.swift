@@ -288,7 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             popover.contentViewController = NSHostingController(rootView: root)
         }
         if target == nil, appState.busy == nil, appState.dialog == nil {
-            appState.view = !appState.syncFolderOffers.isEmpty && appState.incomingBlipID == nil ? .sync : .transfers
+            appState.view = .transfers
         }
         // An accessory app is not active by default; without activation the
         // transient popover closes immediately after showing.
@@ -468,11 +468,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             guard let self, let window = notification.object as? NSWindow, window === self.fullWindow else { return }
             self.fullWindow = nil
         }
-        NotificationCenter.default.addObserver(forName: .myDriveBlipLinkOpened, object: nil, queue: .main) { [weak self] notification in
+        NotificationCenter.default.addObserver(forName: .myDriveBlipNoticeResolved, object: nil, queue: .main) { [weak self] notification in
             guard let id = notification.object as? String else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.blipNotice.dismissOpenedLink(id)
+                self.blipNotice.resolveNotice(id)
                 if self.appState.incomingBlipID == id {
                     self.appState.incomingBlipID = nil
                     self.appState.incomingBlipDetails = false
