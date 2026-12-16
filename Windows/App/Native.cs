@@ -97,7 +97,9 @@ internal static class TrayStatusIcon
 
 public sealed class TrayIcon : IDisposable
 {
-    private const uint Message=0x8001,PowerBroadcast=0x218,Modify=1;
+    private const uint PowerBroadcast=0x218,Modify=1;
+    private readonly uint trayMessage = RegisterWindowMessage("myDrive.TrayIcon.Callback");
+    private readonly TrayClick trayClick = new();
     private readonly IntPtr hwnd;
     private IntPtr icon;
     private string iconAsset="";
@@ -164,7 +166,7 @@ public sealed class TrayIcon : IDisposable
     public Windows.Graphics.PointInt32 Anchor() { var bounds = AnchorBounds(); return new(bounds.X + bounds.Width, bounds.Y); }
     public bool Contains(Windows.Graphics.PointInt32 point){var id=new IconIdentifier{Size=(uint)Marshal.SizeOf<IconIdentifier>(),Hwnd=hwnd,Id=1};return Shell_NotifyIconGetRect(ref id,out var r)==0&&point.X>=r.Left&&point.X<r.Right&&point.Y>=r.Top&&point.Y<r.Bottom;}
     public bool PointerInside()=>GetCursorPos(out var point)&&Contains(new(point.X,point.Y));
-    private NotifyData Data()=>new(){Size=(uint)Marshal.SizeOf<NotifyData>(),Hwnd=hwnd,Id=1,Flags=7,Callback=Message,Icon=activeIcon,Tip=tip,Info="",Title=""};
+    private NotifyData Data()=>new(){Size=(uint)Marshal.SizeOf<NotifyData>(),Hwnd=hwnd,Id=1,Flags=7,Callback=trayMessage,Icon=activeIcon,Tip=tip,Info="",Title=""};
     public TrayIcon(IntPtr window,Action show,Action quit,Action showFull,Action? resume=null,Action? openFolderOffers=null)
     {
         hwnd=window;this.show=show;this.quit=quit;this.showFull=showFull;this.resume=resume;handler=WndProc;
@@ -178,12 +180,12 @@ public sealed class TrayIcon : IDisposable
     private IntPtr WndProc(IntPtr h,uint message,IntPtr wp,IntPtr lp,UIntPtr id,IntPtr data)
     {
         if(message==0x1A||message==0x31A||message==0x2E0)SetStatus(status);
-        if(taskbarCreated!=0&&message==taskbarCreated){var restored=Data();Notify(0,ref restored);}
-        if(message==Message)
+        if(taskbarCreated!=0&&message==taskbarCreated){trayClick.Reset();var restored=Data();Notify(0,ref restored);}
+        if(trayMessage != 0 && message == trayMessage && wp == (IntPtr)1)
         {
             var mouse=lp.ToInt32()&0xffff;
             if(mouse==0x405)openFolderOffers?.Invoke(); // NIN_BALLOONUSERCLICK
-            if(mouse==0x203||mouse==0x202)show();
+            if (trayClick.Handle(mouse, Environment.TickCount64)) show();
             if(mouse==0x205){var menu=CreatePopupMenu();AppendMenu(menu,0,(UIntPtr)1,"Quick menu");AppendMenu(menu,0,(UIntPtr)3,"Open full window");AppendMenu(menu,0x800,UIntPtr.Zero,"");AppendMenu(menu,0,(UIntPtr)2,"Quit myDrive");GetCursorPos(out var point);SetForegroundWindow(hwnd);var selected=TrackPopupMenu(menu,0x100|2,point.X,point.Y,0,hwnd,IntPtr.Zero);DestroyMenu(menu);if(selected==1)show();if(selected==3)showFull();if(selected==2)quit();}
             return IntPtr.Zero;
         }

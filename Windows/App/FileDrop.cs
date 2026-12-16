@@ -9,7 +9,6 @@ public sealed partial class MainWindow
 {
     private void EnableFileDrop()
     {
-        if (!diagnosticMode) EnableTrayDragHover();
         root.AllowDrop = true;
         root.DragOver += (_, e) =>
         {
@@ -77,42 +76,6 @@ public sealed partial class MainWindow
         };
     }
 
-    // Explorer owns the notification icon. Reveal our own drop target without
-    // activating the popup while a held pointer travels onto that icon.
-    private void EnableTrayDragHover()
-    {
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
-        PointerPosition? start = null;
-        PointerPosition? lastIdlePosition = null;
-        int hover = 0;
-        timer.Tick += (_, _) =>
-        {
-            if (!GetCursorPos(out var pointer)) return;
-            if (!LeftMousePressed())
-            {
-                lastIdlePosition = pointer;
-                start = null;
-                hover = 0;
-                return;
-            }
-            start ??= lastIdlePosition ?? pointer;
-            if (AppWindow.IsVisible || busy || modalDepth > 0 ||
-                Math.Abs(pointer.X - start.Value.X) + Math.Abs(pointer.Y - start.Value.Y) < 20 ||
-                tray?.Contains(new(pointer.X, pointer.Y)) != true)
-            {
-                hover = 0;
-                return;
-            }
-            if (++hover == 2)
-            {
-                NavigateQuick("transfers");
-                SetMode(true, activate: false);
-            }
-        };
-        Closed += (_, _) => timer.Stop();
-        timer.Start();
-    }
-
     private async Task HandleFileDrop(List<string> paths)
     {
         if (busy || modalDepth > 0) return;
@@ -177,18 +140,7 @@ public sealed partial class MainWindow
         await ShowBlipSend(paths, description);
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PointerPosition
-    {
-        public int X;
-        public int Y;
-    }
-
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int key);
     private static bool LeftMousePressed() => (GetAsyncKeyState(1) & 0x8000) != 0;
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out PointerPosition position);
 }
