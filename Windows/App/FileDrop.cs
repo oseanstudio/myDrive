@@ -9,6 +9,16 @@ public sealed partial class MainWindow
 {
     private void EnableFileDrop()
     {
+        if (!diagnosticMode && tray is { } icon)
+        {
+            var hover = new TrayFileHover(icon, () => !AppWindow.IsVisible && !busy && !quitting && modalDepth == 0 && nativePickerDepth == 0,
+                () =>
+                {
+                    NavigateQuick("transfers");
+                    SetMode(true, activate: false);
+                });
+            Closed += (_, _) => hover.Dispose();
+        }
         root.AllowDrop = true;
         root.DragOver += (_, e) =>
         {

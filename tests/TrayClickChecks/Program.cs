@@ -23,3 +23,21 @@ Check(0x204, 20000);
 Check(0x205, 20010);
 Check(0x401, 21000, true);
 System.Console.WriteLine("Tray activation checks passed.");
+
+int opens = 0;
+var target = new TrayDropTarget((x, y) =>
+{
+    if (x == -400 && y == 800) opens++;
+});
+long point = 800L << 32 | unchecked((uint)-400);
+uint effect = 3;
+target.DragOver(1, point, ref effect);
+target.DragEnter(new DragData(false), 1, point, ref effect);
+target.DragEnter(new DragData(true), 0, point, ref effect);
+if (opens != 0) throw new Exception("Non-file hover opened the popup");
+target.DragEnter(new DragData(true), 1, point, ref effect);
+target.DragOver(1, point, ref effect);
+target.Drop(new DragData(true), 0, point, ref effect);
+if (opens != 1 || effect != 0) throw new Exception("Expected one reveal and no file operation");
+if (OperatingSystem.IsWindows()) OleCheck.Run(target);
+Console.WriteLine("File hover checks passed.");

@@ -146,7 +146,7 @@ public sealed partial class MainWindow : Window
         currentView = "transfers";
         SetMode(true);
     }
-    private void SetMode(bool small)
+    private void SetMode(bool small, bool activate = true)
     {
         if (hiddenPageReleased)
         {
@@ -166,7 +166,11 @@ public sealed partial class MainWindow : Window
         double scale=TrayIcon.Scale(hwnd);var area=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Nearest).WorkArea;
         if(small)SizeQuickMenu(placePopup);
         else{quickOrigin=null;var width=Math.Min((int)(1160*scale),area.Width-24);var height=Math.Min((int)(790*scale),area.Height-24);AppWindow.Resize(new(width,height));AppWindow.Move(new(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2));}
-        Render();AppWindow.Show();Activate();PopupInput.Foreground(hwnd);_=CheckForUpdate();if(small)popupInput.Start();else popupInput.Stop();if(currentView=="sync"&&!diagnosticMode)_=RefreshSyncthing();
+        Render();
+        AppWindow.Show(activate);
+        if (activate) { Activate(); PopupInput.Foreground(hwnd); _ = CheckForUpdate(); }
+        if (small) popupInput.Start(); else popupInput.Stop();
+        if (currentView == "sync" && !diagnosticMode) _ = RefreshSyncthing();
     }
     private void DismissQuickPopup()
     {

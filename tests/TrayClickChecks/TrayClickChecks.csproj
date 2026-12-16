@@ -3,8 +3,10 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Windows/App/TrayClick.cs" Link="TrayClick.cs" />
+    <Compile Include="../../Windows/App/TrayDropTarget.cs" Link="TrayDropTarget.cs" />
   </ItemGroup>
 </Project>

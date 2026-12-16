@@ -155,11 +155,16 @@ public sealed class TrayIcon : IDisposable
         return loaded!=IntPtr.Zero?loaded:LoadImage(IntPtr.Zero,Path.Combine(AppContext.BaseDirectory,"Assets","myDrive.ico"),1,size,size,0x10);
     }
     public static double Scale(IntPtr hwnd)=>Math.Max(1,GetDpiForWindow(hwnd)/96d);
-    public Windows.Graphics.RectInt32 AnchorBounds()
+    internal Windows.Graphics.RectInt32? IconBounds()
     {
         var id = new IconIdentifier { Size = (uint)Marshal.SizeOf<IconIdentifier>(), Hwnd = hwnd, Id = 1 };
         if (Shell_NotifyIconGetRect(ref id, out var bounds) == 0)
             return new(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+        return null;
+    }
+    public Windows.Graphics.RectInt32 AnchorBounds()
+    {
+        if (IconBounds() is { } bounds) return bounds;
         GetCursorPos(out var point);
         return new(point.X, point.Y, 1, 1);
     }
