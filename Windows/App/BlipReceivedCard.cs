@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
 namespace MyDrive;
@@ -37,6 +38,7 @@ internal sealed class BlipReceivedCard:UserControl {
     private string key="";
     private int generation;
     private bool updatingPicker;
+    private string? draggingId;
     private DateTime lastAttempt;
     public Task LoadedPreview {get;private set;}=Task.CompletedTask;
     public string PreviewKind {get;private set;}="placeholder";
@@ -46,6 +48,20 @@ internal sealed class BlipReceivedCard:UserControl {
     public event Action<string>? Copied;
     public BlipReceivedCard(Func<nint> owner,Func<BlipFileAction,BlipTransfer,BlipReceivedItem,Task>? execute=null) {
         this.owner=owner;this.execute=execute;
+        preview.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (var source in new FrameworkElement[] { preview, name })
+        {
+            source.DragStarting += StartFileDrag;
+            source.DropCompleted += (_, args) =>
+            {
+                var id = draggingId;
+                draggingId = null;
+                if (id == null) return;
+                MenuActive?.Invoke(false);
+                if (args.DropResult == DataPackageOperation.Copy) Copied?.Invoke(id);
+            };
+        }
+        ToolTipService.SetToolTip(preview, "Drag this file to a folder or app");
         preview.Children.Add(icon);
         preview.Children.Add(image);
         preview.Children.Add(previewText);
@@ -85,6 +101,35 @@ internal sealed class BlipReceivedCard:UserControl {
     }
 
     public void SetHeader(UIElement header) => identity.Child = header;
+
+    private async void StartFileDrag(UIElement sender, DragStartingEventArgs args)
+    {
+        if (transfer is not { } value || selected is not { } item || draggingId != null)
+        {
+            args.Cancel = true;
+            return;
+        }
+        var deferral = args.GetDeferral();
+        MenuActive?.Invoke(true);
+        try
+        {
+            args.AllowedOperations = DataPackageOperation.Copy;
+            await BlipReceivedActions.PrepareDrag(args.Data, value, item);
+            if (transfer?.Id != value.Id || selected?.Path != item.Path) args.Cancel = true;
+            else draggingId = value.Id;
+        }
+        catch (Exception)
+        {
+            args.Cancel = true;
+            feedback.Text = "This file is unavailable. Try opening its folder.";
+            feedback.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            if (args.Cancel) MenuActive?.Invoke(false);
+            deferral.Complete();
+        }
+    }
 
     private void StyleCard(bool complete)
     {
@@ -163,6 +208,7 @@ internal sealed class BlipReceivedCard:UserControl {
         var value = transfer;
         var entry = selected;
         copy.Content = entry != null && BlipReceivedFiles.IsText(entry) ? "Copy text" : "Copy";
+        preview.CanDrag = name.CanDrag = false;
         if (value == null || entry == null)
         {
             if (value?.ConfirmedComplete == true) ShowText("File location is not available yet");
@@ -171,6 +217,7 @@ internal sealed class BlipReceivedCard:UserControl {
         }
         name.Text=entry.Name;ToolTipService.SetToolTip(name,entry.Path);
         var path=await Task.Run(()=>BlipReceivedFiles.LocalPath(value,entry));if(current!=generation)return;
+        preview.CanDrag = name.CanDrag = path != null;
         if(path==null){PreviewKind="missing";ShowText("File moved or unavailable");BuildMenu();return;}
         open.IsEnabled=copy.IsEnabled=true;BuildMenu();
         try {

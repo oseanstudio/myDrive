@@ -106,7 +106,7 @@ public sealed partial class MainWindow
                     if (opened.Add(url.AbsoluteUri))
                         Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
                 }
-                if (allOpened) DismissOpenedLink(id);
+                if (allOpened) ResolveIncomingNotice(id);
                 break;
         }
     }

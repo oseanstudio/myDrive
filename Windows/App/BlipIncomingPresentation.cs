@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         _ = ChooseLinkSenders();
     }
 
-    private void DismissOpenedLink(string id)
+    private void ResolveIncomingNotice(string id)
     {
         DispatcherQueue.TryEnqueue(() =>
         {

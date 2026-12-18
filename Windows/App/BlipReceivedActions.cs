@@ -59,15 +59,40 @@ internal static class BlipReceivedActions {
         return CopyData(action, transfer, first, Require(transfer, first));
     }
 
-    internal static async Task CopyAutomatically(BlipTransfer transfer, Func<bool> stillAllowed)
+    internal static async Task PrepareDrag(DataPackage package, BlipTransfer transfer, BlipReceivedItem item)
+    {
+        var path = Require(transfer, item);
+        var storage = await StorageItem(item, path);
+        package.RequestedOperation = DataPackageOperation.Copy;
+        package.SetStorageItems([storage], true);
+        if (!item.IsDirectory && BlipReceivedFiles.IsImage(path))
+            package.SetBitmap(RandomAccessStreamReference.CreateFromFile((StorageFile)storage));
+    }
+
+    internal static async Task CopyAutomatically(BlipTransfer transfer, Func<bool> stillAllowed, Action<string> pasted)
     {
         var first = transfer.ReceivedItems.FirstOrDefault();
         if (first == null || !stillAllowed()) return;
         uint clipboardVersion = GetClipboardSequenceNumber();
         var data = await AutomaticCopyData(transfer);
         if (!stillAllowed() || clipboardVersion != GetClipboardSequenceNumber()) return;
+        // Keep the live package until the notice expires. Flushing immediately
+        // disconnects the source from the paste target's completion report.
+        ObservePaste(data, transfer.Id, pasted);
         Clipboard.SetContent(data);
-        Clipboard.Flush();
+        uint published = GetClipboardSequenceNumber();
+        await Task.Delay(TimeSpan.FromSeconds(35));
+        if (published != 0 && published == GetClipboardSequenceNumber()) Clipboard.Flush();
+    }
+
+    internal static void ObservePaste(DataPackage data, string transferId, Action<string> pasted)
+    {
+        int reported = 0;
+        data.OperationCompleted += (_, args) =>
+        {
+            if (args.Operation != DataPackageOperation.None && Interlocked.Exchange(ref reported, 1) == 0)
+                pasted(transferId);
+        };
     }
 
     [DllImport("user32.dll")]

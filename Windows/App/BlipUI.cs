@@ -169,7 +169,7 @@ public sealed partial class MainWindow
                         try
                         {
                             await BlipReceivedActions.CopyAutomatically(transfer, () => !quitting &&
-                                owner.Equals(BlipOwner, StringComparison.OrdinalIgnoreCase) && CanAutoCopy(snapshot.Status, transfer));
+                                owner.Equals(BlipOwner, StringComparison.OrdinalIgnoreCase) && CanAutoCopy(snapshot.Status, transfer), ResolveIncomingNotice);
                         }
                         catch (Exception error) { ShowIncomingFailure(transfer.Id, "Could not copy to clipboard. " + error.Message); }
                     });
@@ -195,7 +195,7 @@ public sealed partial class MainWindow
                 var route = prefs.BlipPhoneRoute;
                 bool forwarding = prefs.BlipPhoneHandoffEnabled && route?.Approved(snapshot.Status, prefs) == true;
                 await LinkOpener.ProcessAsync(snapshot.Status, snapshot.Transfers, prefs.BlipAutoOpenLinks,
-                    AllowedLinkSender, forwarding ? route : null, phoneHandoff, DismissOpenedLink).ConfigureAwait(false);
+                    AllowedLinkSender, forwarding ? route : null, phoneHandoff, ResolveIncomingNotice).ConfigureAwait(false);
                 waitingPhoneLinks = 0;
                 if (route != null && route.Owner.Equals(owner, StringComparison.OrdinalIgnoreCase))
                 {

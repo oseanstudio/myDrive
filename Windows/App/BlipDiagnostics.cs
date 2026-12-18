@@ -133,6 +133,13 @@ public sealed partial class MainWindow
             if (!file.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
                 throw new IOException("Copy file must still copy the attachment.");
 
+            var drag = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            await BlipReceivedActions.PrepareDrag(drag, value, item);
+            var dragged = await drag.GetView().GetStorageItemsAsync();
+            if (dragged.Count != 1 || dragged[0].Path != path ||
+                drag.RequestedOperation != Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy)
+                throw new IOException("Dragging received text must offer the actual file as a copy.");
+
             string savedText = Path.Combine(directory, $"received-{Guid.NewGuid():N}.download");
             try
             {
