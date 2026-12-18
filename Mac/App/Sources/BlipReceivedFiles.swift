@@ -106,14 +106,96 @@ private final class BlipThumbnailReply:@unchecked Sendable {
     func previewPanel(_ panel:QLPreviewPanel!,previewItemAt index:Int)->QLPreviewItem!{urls[index] as NSURL}
 }
 
+// Promise the clipboard representations only for an automatic copy. macOS asks
+// for them when a consumer reads the pasteboard. Keep the exact original bytes.
+private final class ReceivedPasteProvider: NSObject, NSPasteboardItemDataProvider {
+    let source: NSPasteboardItem
+    let transferID: String
+    var publishedChange: Int?
+
+    init(_ source: NSPasteboardItem, id: String) {
+        self.source = source
+        transferID = id
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                    provideDataForType type: NSPasteboard.PasteboardType) {
+        guard let data = source.data(forType: type), item.setData(data, forType: type),
+              let change = publishedChange, let pasteboard, pasteboard.changeCount == change else { return }
+        publishedChange = nil
+        let id = transferID
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .myDriveBlipNoticeResolved, object: id)
+        }
+    }
+}
+
+@MainActor private struct ReceivedFileDrag: NSViewRepresentable {
+    let transfer: BlipTransfer
+    let item: BlipReceivedItem
+    let accepted: () -> Void
+
+    func makeNSView(context: Context) -> Source { Source() }
+    func updateNSView(_ view: Source, context: Context) {
+        view.file = { BlipReceivedPath.url(item, in: transfer) }
+        view.accepted = accepted
+        view.toolTip = "Drag to copy this file to a folder or app"
+    }
+
+    final class Source: NSView, NSDraggingSource {
+        var file: (() -> URL?)?
+        var accepted: (() -> Void)?
+        private var start: NSPoint?
+        private var finish: (() -> Void)?
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { start = event.locationInWindow }
+        override func mouseUp(with event: NSEvent) { start = nil }
+        override func mouseDragged(with event: NSEvent) {
+            let point = event.locationInWindow
+            guard let start, hypot(point.x - start.x, point.y - start.y) >= 4,
+                  let url = file?() else { return }
+            self.start = nil
+            finish = accepted
+            let drag = NSDraggingItem(pasteboardWriter: url as NSURL)
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let p = convert(point, from: nil)
+            drag.setDraggingFrame(NSRect(x: p.x - 20, y: p.y - 20, width: 40, height: 40), contents: icon)
+            beginDraggingSession(with: [drag], event: event, source: self)
+        }
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+        func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+            let callback = finish
+            finish = nil
+            if operation.contains(.copy) { callback?() }
+        }
+    }
+}
+
 @MainActor enum BlipFileActions {
+    private static func publish(_ items: [NSPasteboardItem], to clipboard: NSPasteboard, notice: String?) throws {
+        var providers: [ReceivedPasteProvider] = []
+        let entries = try items.map { source -> NSPasteboardItem in
+            guard let notice else { return source }
+            let provider = ReceivedPasteProvider(source, id: notice)
+            let item = NSPasteboardItem()
+            guard item.setDataProvider(provider, forTypes: source.types) else {
+                throw BlipReceiverError.message("The received item could not be copied.")
+            }
+            providers.append(provider)
+            return item
+        }
+        clipboard.clearContents()
+        guard clipboard.writeObjects(entries) else { throw BlipReceiverError.message("The received item could not be copied.") }
+        for provider in providers { provider.publishedChange = clipboard.changeCount }
+    }
+
     nonisolated static func url(_ item:BlipReceivedItem,_ transfer:BlipTransfer)throws->URL{guard let url=BlipReceivedPath.url(item,in:transfer) else{throw BlipReceiverError.message("This received file is unavailable or has moved.")};return url}
     static func open(_ item:BlipReceivedItem,_ transfer:BlipTransfer)throws {
         let file=try url(item,transfer),target:URL
         if BlipFileKind.shortcut(file){guard let link=BlipWebLink.read(file.path) else{throw BlipReceiverError.message("This shortcut does not contain a supported web link.")};target=link}else{target=file}
         guard NSWorkspace.shared.open(target) else{throw BlipReceiverError.message("The default app could not open this item.")}
     }
-    static func copy(_ items:[BlipReceivedItem],_ transfer:BlipTransfer,paths:Bool=false)throws {
+    static func copy(_ items:[BlipReceivedItem],_ transfer:BlipTransfer,paths:Bool=false, notice: String? = nil)throws {
         let urls=try items.prefix(256).map{try url($0,transfer)}
         let clipboard = NSPasteboard.general
         if paths {
@@ -128,7 +210,7 @@ private final class BlipThumbnailReply:@unchecked Sendable {
                 if let type=types[url.pathExtension.lowercased()],let size=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<=32_000_000,let data=try? Data(contentsOf:url,options:.mappedIfSafe){entry.setData(data,forType:type)}
             };return entry
         }
-        clipboard.clearContents();guard clipboard.writeObjects(entries) else{throw BlipReceiverError.message("The received item could not be copied.")}
+        try publish(entries, to: clipboard, notice: notice)
     }
     nonisolated static func textForClipboard(_ items: [BlipReceivedItem], transfer: BlipTransfer) async throws -> String? {
         let files = try items.map { try url($0, transfer) }
@@ -148,32 +230,29 @@ private final class BlipThumbnailReply:@unchecked Sendable {
     }
 
     @discardableResult static func copyItems(_ items: [BlipReceivedItem], transfer: BlipTransfer,
-                                            stillAllowed: () -> Bool = { true }) async throws -> Bool {
+                                            notice: String? = nil, stillAllowed: () -> Bool = { true }) async throws -> Bool {
         let items = Array(items.prefix(256))
         guard !items.isEmpty, stillAllowed() else { return false }
         let text = try await textForClipboard(items, transfer: transfer)
         guard stillAllowed() else { return false }
-        if let text { try writeText(text, clipboard: .general) }
-        else { try copy(items, transfer) }
+        if let text { try writeText(text, clipboard: .general, notice: notice) }
+        else { try copy(items, transfer, notice: notice) }
         return true
     }
 
     static func copyAutomatically(_ transfer: BlipTransfer, stillAllowed: () -> Bool) async throws -> Bool {
         let clipboard = NSPasteboard.general
         let changeCount = clipboard.changeCount
-        return try await copyItems(transfer.received_items ?? [], transfer: transfer) {
+        return try await copyItems(transfer.received_items ?? [], transfer: transfer, notice: transfer.id) {
             stillAllowed() && clipboard.changeCount == changeCount
         }
     }
-    static func writeText(_ text: String, clipboard: NSPasteboard) throws {
+    static func writeText(_ text: String, clipboard: NSPasteboard, notice: String? = nil) throws {
         let entry = NSPasteboardItem()
         guard entry.setString(text, forType: .string) else {
             throw BlipReceiverError.message("The received text could not be copied.")
         }
-        clipboard.clearContents()
-        guard clipboard.writeObjects([entry]) else {
-            throw BlipReceiverError.message("The received text could not be copied.")
-        }
+        try publish([entry], to: clipboard, notice: notice)
     }
     static func reveal(_ item:BlipReceivedItem,_ transfer:BlipTransfer)throws{NSWorkspace.shared.activateFileViewerSelecting([try url(item,transfer)])}
     static func folder(_ item: BlipReceivedItem, _ transfer: BlipTransfer) throws {
@@ -320,6 +399,11 @@ private final class BlipThumbnailReply:@unchecked Sendable {
         let location = file
         previewContent
             .frame(height: previewHeight)
+            .overlay {
+                if let selected, location != nil {
+                    ReceivedFileDrag(transfer: transfer, item: selected, accepted: onAction)
+                }
+            }
             .overlay(alignment: .top) {
                 header.padding(.leading, 8).padding(.trailing, 3)
                     .padding(.vertical, 3)
@@ -343,6 +427,11 @@ private final class BlipThumbnailReply:@unchecked Sendable {
                         Text(selected?.displayName ?? itemLabel)
                             .font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                             .help(selected?.path ?? "")
+                            .overlay {
+                                if let selected, location != nil {
+                                    ReceivedFileDrag(transfer: transfer, item: selected, accepted: onAction)
+                                }
+                            }
                     }
                     HStack(spacing: 6) {
                         if let selected {
