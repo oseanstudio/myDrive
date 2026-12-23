@@ -1,0 +1,41 @@
+﻿{
+  "name": "mydrive-usernames",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "USERNAMES",
+        "class_name": "Username"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Username"
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "LOOKUPS",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    },
+    {
+      "name": "CHANGES",
+      "namespace_id": "1002",
+      "simple": {
+        "limit": 12,
+        "period": 60
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@
 mod storage;
 #[cfg(test)]
 mod tests;
+mod usernames;
 mod wire;
 use anyhow::{anyhow, ensure, Context, Result};
 use iroh::{endpoint::presets, Endpoint, EndpointId, SecretKey, Signature};
@@ -154,6 +155,8 @@ struct Settings {
     peers: BTreeMap<String, String>,
     relays: Vec<String>,
     host: bool,
+    #[serde(default)]
+    username: Option<String>,
 }
 struct State {
     settings: Settings,
@@ -285,6 +288,17 @@ impl Node {
             "Device changed"
         );
         let action = field("action");
+        if matches!(
+            action,
+            "username.lookup"
+                | "username.publish"
+                | "username.hide"
+                | "username.allow"
+                | "username.revoke"
+        ) {
+            let action = action.to_owned();
+            return self.usernames(&action, q).await;
+        }
         let mut s = self.state.lock().await;
         match action {
             "activity" => {
@@ -334,7 +348,7 @@ impl Node {
                         "registration":"REGISTERED","iroh_id":self.ep.id().to_string()
                     },
                     "devices":devices,"people":[],"transfers":transfers,
-                    "relays":s.settings.relays,"host":s.settings.host,
+                    "relays":s.settings.relays,"host":s.settings.host,"username":s.settings.username,
                     "holding":s.jobs.values().filter(|j|j.role==Role::Relay && !j.done()).count()
                 }))
             }

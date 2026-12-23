@@ -91,6 +91,12 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
     var problem by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var setup by remember { mutableStateOf(false) }
+    var showUsernames by remember { mutableStateOf(false) }
+    var manageUsername by remember { mutableStateOf(false) }
+    var handle by remember { mutableStateOf("") }
+    var publishLabel by remember { mutableStateOf(android.os.Build.MODEL) }
+    var matches by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var usernameStatus by remember { mutableStateOf("") }
     var baseline by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         if (it.isNotEmpty()) model.selected = it
@@ -108,7 +114,9 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
         if (phase != Lifecycle.State.RESUMED) return@LaunchedEffect
         while (isActive) {
             try {
-                snapshot = context.iroh("poll")
+                val polled = context.iroh("poll")
+                if (snapshot.length() == 0 && !polled.isNull("username")) handle = "@" + polled.getString("username")
+                snapshot = polled
                 for (item in snapshot.rows("transfers")) {
                     if (item.optString("direction") != "Incoming") continue
                     val id = item.getString("transfer_id")
@@ -133,6 +141,29 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
         }
     }
     val devices = snapshot.rows("devices")
+    fun username(action: String, device: JSONObject? = null) {
+        runAction {
+            if (action == "lookup") matches = emptyList()
+            val verb = if (action == "pair") action else "username.$action"
+            val reply = context.iroh(verb, "handle" to handle,
+                "name" to (device?.getString("name") ?: publishLabel),
+                "id" to (device?.getString("iroh_id") ?: ""))
+            usernameStatus = when (action) {
+                "lookup" -> {
+                    matches = reply.rows("devices")
+                    if (matches.isEmpty()) "No other devices listed under this username." else "Choose a device you recognize."
+                }
+                "pair" -> "Paired. Ask them to pair your device too."
+                "publish" -> {
+                    handle = "@" + reply.getString("handle")
+                    "This device is visible under $handle."
+                }
+                "hide" -> "This device is hidden from username lookup."
+                "allow" -> "Allowed. Publish from that device to make it visible."
+                else -> "Removed from this username."
+            }
+        }
+    }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.safeDrawingPadding().imePadding(), contentPadding = PaddingValues(18.dp),
@@ -144,9 +175,40 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
                     }
                     Text("Keep myDrive active while transferring.", style = MaterialTheme.typography.bodySmall)
                     if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { setup = !setup }) { Text(if (setup) "Hide pairing" else "Pair a device") }
+                    TextButton(onClick = { showUsernames = !showUsernames }) { Text("Iroh usernames") }
+                    TextButton(onClick = { setup = !setup }) { Text(if (setup) "Hide device IDs" else "Pair by device ID") }
                 }
-                if (setup || devices.isEmpty()) item {
+                if (showUsernames) item {
+                    OutlinedTextField(handle, {
+                        handle = it
+                        matches = emptyList()
+                        usernameStatus = ""
+                    }, label = { Text("@username") }, singleLine = true)
+                    Button(enabled = !busy && handle.isNotBlank(), onClick = { username("lookup") }) { Text("Find devices") }
+                    if (usernameStatus.isNotEmpty()) Text(usernameStatus)
+                    matches.forEach { device ->
+                        TextButton(enabled = !busy, onClick = { username("pair", device) }) {
+                            Text("Pair " + device.getString("name") + " ? " + device.getString("iroh_id").takeLast(6))
+                        }
+                    }
+                    TextButton(onClick = { manageUsername = !manageUsername }) { Text("Publish or manage your username") }
+                    if (manageUsername) {
+                        Text("People who know your username can see published device names.")
+                        OutlinedTextField(publishLabel, { publishLabel = it }, label = { Text("Device name") }, singleLine = true)
+                        Row {
+                            TextButton(enabled = !busy, onClick = { username("publish") }) { Text("Publish this device") }
+                            TextButton(enabled = !busy, onClick = { username("hide") }) { Text("Hide") }
+                        }
+                        for (device in devices) {
+                            Text(device.getString("name"))
+                            Row {
+                                TextButton(enabled = !busy, onClick = { username("allow", device) }) { Text("Allow") }
+                                TextButton(enabled = !busy, onClick = { username("revoke", device) }) { Text("Remove") }
+                            }
+                        }
+                    }
+                }
+                if (setup) item {
                     Text("Exchange and verify IDs on both devices.")
                     SelectionContainer { Text(snapshot.optJSONObject("status")?.optString("iroh_id").orEmpty()) }
                     OutlinedTextField(name, { name = it }, label = { Text("Device name") })

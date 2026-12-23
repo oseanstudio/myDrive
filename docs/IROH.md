@@ -1,6 +1,6 @@
 # Iroh transfers
 
-Use myDrive on both ends. Each installation creates its own public device ID on first use. There is no registration, password, email lookup, or shared account. Keep the private app profile on the original device. Losing it means pairing a new ID.
+Use myDrive on both ends. Each installation creates its own public device ID on first use. An Iroh account or password is unnecessary. Keep the private app profile on the original device. Losing it means pairing a new ID.
 
 ## Pair and send
 
@@ -10,6 +10,17 @@ Use myDrive on both ends. Each installation creates its own public device ID on 
 4. Select **Receive** on the destination. Desktop sender permissions let you enable automatic receipt, clipboard copy, or automatic opening of web links for individual devices. Phones can automatically receive and open approved web links while the Iroh view is active. Unapproved file transfers need a manual decision.
 
 Switching back to Blip pauses the desktop Iroh service and keeps the saved pairings. A computer in Blip mode cannot act as an Iroh relay. Official Blip clients and unrelated Iroh applications do not speak myDrive's transfer protocol.
+
+
+## Usernames
+
+Open **Usernames** in the Iroh desktop tab, or **Iroh usernames** on a phone. Under **Publish or manage your username**, enter a username and the name to show for this device, then publish. A username starts with a letter, uses 3?24 letters, digits or underscores, and ignores capitalization.
+
+To pair, enter the person's exact username, choose **Find**, then pick a device you recognize. Ask the other person to pair your device too. Previously paired devices keep their original IDs if the directory entry changes. Username lookup grants no automatic receive, clipboard or relay permissions.
+
+To share one username across devices, pair the second device with the device that claimed the username. Allow the second device from the username owner, then publish from that device under the same username. The owner's **Remove** button revokes its permission to publish. **Hide** removes the current device from lookup while keeping the username reserved. Keep the Iroh profile of the device that claimed the username to manage its permissions.
+
+The directory has no browse list or partial-name search. People who know or guess a username can see the names and IDs of devices currently published under it. Files and transfers still go through Iroh. You can also pair by ID if the directory is unavailable.
 
 ## Offline delivery
 

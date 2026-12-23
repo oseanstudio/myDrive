@@ -265,7 +265,11 @@ public sealed partial class MainWindow
         if (!diagnosticMode)
         {
             var modes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            if (IrohMode) modes.Children.Add(QuickButton("Iroh devices", () => _ = ManageIroh(), true));
+            if (IrohMode)
+            {
+                modes.Children.Add(QuickButton("Iroh devices", () => _ = ManageIroh(), true));
+                modes.Children.Add(QuickButton("Usernames", () => _ = ManageIrohUsername()));
+            }
             modes.Children.Add(QuickButton(IrohMode ? "Use Blip" : "Use Iroh without an account", () => _ = SwitchTransport()));
             page.Children.Add(modes);
             if (IrohMode)

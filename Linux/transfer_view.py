@@ -400,6 +400,83 @@ class TransferView:
             self.refresh(False)
         self.app.work("blip", "Switch transport", lambda: self.blip.change_transport(enabled), changed, queue=True)
 
+    def iroh_usernames(self):
+        owner = self.owner(self.snapshot)
+        handle = Gtk.Entry(placeholder_text="@username", max_length=25)
+        current = self.snapshot.get("username")
+        if current:
+            handle.set_text("@" + current)
+        name = Gtk.Entry(placeholder_text="Device name", max_length=70)
+        name.set_text(os.uname().nodename)
+        status = Gtk.Label(xalign=0, wrap=True, max_width_chars=42)
+        results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        devices = self.snapshot.get("devices", [])
+
+        def change(action, device=None):
+            query = handle.get_text()
+            verb = action if action == "pair" else "username." + action
+            device_name = device["name"] if device else name.get_text()
+            fields = {"owner": owner, "handle": query, "name": device_name,
+                      "id": device["iroh_id"] if device else ""}
+            status.set_text("Contacting the username directory?")
+
+            def finished(reply):
+                if action == "lookup":
+                    clear(results)
+                    if query != handle.get_text():
+                        return
+                    for hit in reply["devices"]:
+                        title = f"Pair {hit['name']} ? {hit['iroh_id'][-6:]}"
+                        results.append(button(title, lambda hit=hit: change("pair", hit)))
+                    status.set_text("Choose a device you recognize." if reply["devices"]
+                                    else "No other devices listed under this username.")
+                elif action == "pair":
+                    status.set_text("Paired. Ask them to pair your device too.")
+                elif action == "publish":
+                    handle.set_text("@" + reply["handle"])
+                    status.set_text("This device is visible under " + handle.get_text() + ".")
+                elif action == "hide":
+                    status.set_text("This device is hidden from username lookup.")
+                elif action == "allow":
+                    status.set_text("Allowed. Publish from that device to make it visible.")
+                else:
+                    status.set_text("Removed from this username.")
+                if action != "lookup":
+                    self.refresh(False)
+
+            self.app.work("blip", "", lambda: self.blip.iroh_request(verb, **fields),
+                          finished, queue=True, on_error=status.set_text)
+
+        def input_changed(_):
+            clear(results)
+            status.set_text("")
+
+        handle.connect("changed", input_changed)
+        publishing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        publishing.append(Gtk.Label(label="People who know your username can see published device names.",
+                                    xalign=0, wrap=True, max_width_chars=42))
+        publishing.append(name)
+        actions = Gtk.Box(spacing=6)
+        actions.append(button("Publish this device", lambda: change("publish")))
+        actions.append(button("Hide", lambda: change("hide")))
+        publishing.append(actions)
+        for device in devices:
+            publishing.append(row(device["name"], "",
+                                  button("Allow", lambda d=device: change("allow", d)),
+                                  button("Remove", lambda d=device: change("revoke", d))))
+        details = Gtk.Expander(label="Publish or manage your username")
+        details.set_child(publishing)
+        group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for widget in (handle, button("Find devices", lambda: change("lookup")),
+                       status, results, details):
+            group.append(widget)
+        dialog = Gtk.Dialog(title="Iroh usernames", transient_for=self.app.window, modal=True)
+        dialog.set_default_size(344, -1)
+        dialog.add_button("Done", Gtk.ResponseType.CLOSE)
+        dialog.get_content_area().append(self.app.scrolled_list(group, height=300))
+        dialog.connect("response", lambda *_: dialog.close())
+        self.app.present_dialog(dialog)
+
     def iroh_devices(self):
         snapshot = self.snapshot
         owner = self.owner(snapshot)
@@ -457,6 +534,7 @@ class TransferView:
             modes = Gtk.Box(spacing=6)
             if enabled and identity:
                 modes.append(button("Iroh devices", self.iroh_devices))
+                modes.append(button("Usernames", self.iroh_usernames))
             modes.append(button("Use Blip" if enabled else "Use Iroh without an account",
                                 lambda: self.change_transport(not enabled)))
             self.page.append(modes)
