@@ -10,7 +10,7 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSRequiresIPhoneOS</key><true/>
 <key>UILaunchScreen</key><dict/>
-<key>NSLocalNetworkUsageDescription</key><string>Connect to SMB folders on your computers, including through your existing Tailscale connection.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Connect to paired Iroh devices and SMB folders on your computers, including through your existing Tailscale connection.</string>
 <key>UIFileSharingEnabled</key><true/>
 <key>LSSupportsOpeningDocumentsInPlace</key><true/>
 <key>UISupportsDocumentBrowser</key><false/>
