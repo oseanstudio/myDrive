@@ -1,0 +1,474 @@
+use super::*;
+use iroh::endpoint::{Connection, RecvStream, SendStream};
+
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::{sleep, timeout},
+};
+
+const WAIT: Duration = Duration::from_secs(45);
+#[derive(Serialize, Deserialize)]
+enum Request {
+    Ping,
+    Withdraw(String),
+    Offer(Offer),
+}
+#[derive(Serialize, Deserialize)]
+enum Reply {
+    Ready,
+    Wait,
+    Declined,
+    Receive(Vec<u64>),
+    Stored,
+    Delivered(Signature),
+}
+async fn write(stream: &mut SendStream, msg: &impl Serialize) -> Result<()> {
+    let bytes = serde_json::to_vec(msg)?;
+    ensure!(bytes.len() <= storage::MAX_HEADER);
+    timeout(WAIT, stream.write_all(&(bytes.len() as u32).to_be_bytes())).await??;
+    timeout(WAIT, stream.write_all(&bytes)).await??;
+    Ok(())
+}
+async fn read<T: serde::de::DeserializeOwned>(stream: &mut RecvStream) -> Result<T> {
+    let mut len = [0; 4];
+    timeout(WAIT, stream.read_exact(&mut len)).await??;
+    let len = u32::from_be_bytes(len) as usize;
+    ensure!(len <= storage::MAX_HEADER);
+    let mut bytes = vec![0; len];
+    timeout(WAIT, stream.read_exact(&mut bytes)).await??;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+fn receipt(offer: &Offer) -> Vec<u8> {
+    let mut bytes = b"mydrive/received/1/".to_vec();
+    bytes.extend(offer.signature.to_bytes());
+    bytes
+}
+impl Node {
+    pub(crate) fn start(&self) {
+        let n = self.clone();
+        tokio::spawn(async move {
+            let limit = Arc::new(tokio::sync::Semaphore::new(16));
+            while let Some(incoming) = n.ep.accept().await {
+                let Ok(slot) = limit.clone().try_acquire_owned() else {
+                    incoming.refuse();
+                    continue;
+                };
+                let node = n.clone();
+                tokio::spawn(async move {
+                    let _slot = slot;
+                    if let Ok(Ok(c)) = timeout(Duration::from_secs(10), incoming).await {
+                        let _ = node.receive(c).await;
+                    }
+                });
+            }
+        });
+        let n = self.clone();
+        tokio::spawn(async move {
+            let mut next = Instant::now();
+            loop {
+                {
+                    let mut s = n.state.lock().await;
+                    if Instant::now() >= next {
+                        next = Instant::now() + Duration::from_secs(20);
+                        for id in s.settings.peers.keys().cloned() {
+                            let node = n.clone();
+                            tokio::spawn(async move {
+                                let _ = timeout(Duration::from_secs(8), async {
+                                    let c = node.connect(&id).await?;
+                                    let (mut tx, mut rx) = c.open_bi().await?;
+                                    write(&mut tx, &Request::Ping).await?;
+                                    if matches!(read(&mut rx).await?, Reply::Ready) {
+                                        node.state.lock().await.seen.insert(id, Instant::now());
+                                    }
+                                    Ok::<_, anyhow::Error>(())
+                                })
+                                .await;
+                            });
+                        }
+                    }
+                    let ids: Vec<_> = s
+                        .jobs
+                        .iter()
+                        .filter(|(id, j)| {
+                            !s.active.contains(*id)
+                                && (j.withdraw
+                                    || (j.role == Role::Send
+                                        && matches!(
+                                            j.status.as_str(),
+                                            "Pending" | "Invited" | "Paused"
+                                        ))
+                                    || (j.role == Role::Relay
+                                        && j.status == "Stored"
+                                        && s.settings.host))
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for id in ids {
+                        s.active.insert(id.clone());
+                        let node = n.clone();
+                        tokio::spawn(async move {
+                            let _ = node.dispatch(&id).await;
+                            let mut s = node.state.lock().await;
+                            if let Some(j) = s.jobs.get_mut(&id) {
+                                if j.status == "Active" {
+                                    j.change(if j.role == Role::Relay {
+                                        "Stored"
+                                    } else {
+                                        "Pending"
+                                    });
+                                }
+                            }
+                            s.active.remove(&id);
+                        });
+                    }
+                }
+                sleep(Duration::from_secs(2)).await;
+            }
+        });
+    }
+    async fn connect(&self, to: &str) -> Result<Connection> {
+        let id = endpoint(to)?;
+        let c = timeout(Duration::from_secs(6), self.ep.connect(id, ALPN))
+            .await?
+            .map_err(|e| anyhow!("{e}"))?;
+        Ok(c)
+    }
+    async fn receive(&self, c: Connection) -> Result<()> {
+        let remote = peer(c.remote_id());
+        ensure!(self.state.lock().await.settings.peers.contains_key(&remote));
+        let (mut tx, mut rx) = timeout(WAIT, c.accept_bi()).await??;
+        let req: Request = read(&mut rx).await?;
+        self.state
+            .lock()
+            .await
+            .seen
+            .insert(remote.clone(), Instant::now());
+        let reply = match req {
+            Request::Ping => Reply::Ready,
+            Request::Withdraw(id) => {
+                // Only the authenticated original sender can withdraw its own offer.
+                let mut s = self.state.lock().await;
+                if let Some(job) = s.jobs.get_mut(&id) {
+                    ensure!(job.offer.manifest.from == remote && job.role == Role::Receive);
+                    if job.status == "Publishing" {
+                        return Err(anyhow!("Finishing delivery"));
+                    }
+                    if let Some(sig) = job.receipt {
+                        Reply::Delivered(sig)
+                    } else {
+                        job.change("Cancelled");
+                        self.persist(job)?;
+                        self.clean(job);
+                        Reply::Declined
+                    }
+                } else {
+                    Reply::Declined
+                }
+            }
+            Request::Offer(offer) => {
+                let m = &offer.manifest;
+                storage::validate(m)?;
+                let id = m.id.clone();
+                endpoint(&m.from)?
+                    .verify(&serde_json::to_vec(m)?, &offer.signature)
+                    .map_err(|_| anyhow!("Invalid sender"))?;
+                let mut s = self.state.lock().await;
+                let direct = m.to == self.me;
+                ensure!(
+                    self.incoming_allowed(&s.settings, m, &remote),
+                    "Unpaired transfer route"
+                );
+                if !s.jobs.contains_key(&id) {
+                    ensure!(s.jobs.values().filter(|j| !j.done()).count() < 128);
+                    ensure!(m.entries.iter().filter(|e| !e.name.contains('/')).count() <= 256);
+                    let job = if direct {
+                        Job::new(offer.clone(), Role::Receive, "Invited")
+                    } else {
+                        let reserved = s
+                            .jobs
+                            .values()
+                            .filter(|j| j.role == Role::Relay && !j.done())
+                            .fold(0u64, |n, j| {
+                                n.saturating_add(j.total().saturating_sub(j.progress))
+                            });
+                        ensure!(
+                            reserved.saturating_add(m.entries.iter().map(|e| e.size).sum::<u64>())
+                                <= fs2::available_space(&self.root)?
+                                    .saturating_sub(1024 * 1024 * 1024)
+                        );
+                        Job::new(offer.clone(), Role::Relay, "Pending")
+                    };
+                    fs::create_dir(self.root.join(&id))?;
+                    self.persist(&job)?;
+                    s.jobs.insert(id.clone(), job);
+                }
+                let job = &s.jobs[&id];
+                ensure!(job.offer.signature == offer.signature);
+                if let Some(sig) = job.receipt {
+                    Reply::Delivered(sig)
+                } else if job.status == "Cancelled" {
+                    Reply::Declined
+                } else if job.role == Role::Relay
+                    && (job.status == "Stored" || job.status == "Active" && job.via.is_some())
+                {
+                    Reply::Stored
+                } else if job.status != "Pending" || !s.active.insert(id.clone()) {
+                    Reply::Wait
+                } else {
+                    s.jobs.get_mut(&id).unwrap().change("Active");
+                    drop(s);
+                    let result = self.download(&offer, &mut tx, &mut rx, &remote).await;
+                    let mut s = self.state.lock().await;
+                    s.active.remove(&id);
+                    if let Some(j) = s.jobs.get_mut(&id) {
+                        if j.status == "Active" {
+                            j.change("Pending");
+                        }
+                    }
+                    result?
+                }
+            }
+        };
+        write(&mut tx, &reply).await?;
+        tx.finish()?;
+        let _ = timeout(WAIT, tx.stopped()).await;
+        Ok(())
+    }
+    async fn download(
+        &self,
+        offer: &Offer,
+        tx: &mut SendStream,
+        rx: &mut RecvStream,
+        remote: &str,
+    ) -> Result<Reply> {
+        let m = &offer.manifest;
+        let dir = self.root.join(&m.id);
+        let mut offsets = Vec::new();
+        for (i, e) in m.entries.iter().enumerate() {
+            let size = fs::metadata(dir.join(i.to_string()))
+                .map(|x| x.len())
+                .unwrap_or(0);
+            ensure!(size <= e.size);
+            offsets.push(size);
+        }
+        write(tx, &Reply::Receive(offsets.clone())).await?;
+        let mut buf = vec![0; 256 * 1024];
+        let mut progress = 0;
+        for (i, e) in m.entries.iter().enumerate() {
+            if e.dir {
+                continue;
+            }
+            let path = dir.join(i.to_string());
+            let mut file = tokio::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .await?;
+            let mut remaining = e.size - offsets[i];
+            progress += offsets[i];
+            while remaining > 0 {
+                let n = remaining.min(buf.len() as u64) as usize;
+                timeout(WAIT, rx.read_exact(&mut buf[..n])).await??;
+                let mut s = self.state.lock().await;
+                ensure!(self.incoming_allowed(&s.settings, m, remote));
+                let j = s.jobs.get_mut(&m.id).unwrap();
+                ensure!(j.status == "Active");
+                progress += n as u64;
+                j.progress = progress;
+                drop(s);
+                file.write_all(&buf[..n]).await?;
+                remaining -= n as u64;
+            }
+            file.flush().await?;
+            drop(file);
+            let p = path.clone();
+            if tokio::task::spawn_blocking(move || storage::digest(&p)).await?? != e.hash {
+                fs::remove_file(path)?;
+                return Err(anyhow!("File changed"));
+            }
+        }
+        let mut s = self.state.lock().await;
+        ensure!(self.incoming_allowed(&s.settings, m, remote));
+        let j = s.jobs.get_mut(&m.id).unwrap();
+        ensure!(j.status == "Active");
+        if j.role == Role::Relay {
+            j.change("Stored");
+            j.via = Some(remote.into());
+            self.persist(j)?;
+            return Ok(Reply::Stored);
+        }
+        j.change("Publishing");
+        self.persist(j)?;
+        drop(s);
+        let dest = self.downloads.clone();
+        let manifest = m.clone();
+        let items = tokio::task::spawn_blocking(move || {
+            fs::create_dir_all(&dest)?;
+            storage::publish(&dir, &dest, &manifest)
+        })
+        .await?;
+        let mut s = self.state.lock().await;
+        let j = s.jobs.get_mut(&m.id).unwrap();
+        match items {
+            Ok(v) => j.items = v,
+            Err(e) => {
+                j.change("Failed");
+                self.persist(j)?;
+                return Err(e);
+            }
+        }
+        let sig = self.key.sign(&receipt(offer));
+        j.receipt = Some(sig);
+        j.change("Completed");
+        self.persist(j)?;
+        self.clean(j);
+        Ok(Reply::Delivered(sig))
+    }
+    async fn dispatch(&self, id: &str) -> Result<()> {
+        let (job, mut targets) = {
+            let s = self.state.lock().await;
+            let j = &s.jobs[id];
+            let m = &j.offer.manifest;
+            ensure!(s.settings.peers.contains_key(&m.to));
+            if j.role == Role::Relay {
+                ensure!(s.settings.host && s.settings.peers.contains_key(&m.from));
+            }
+            let mut targets = vec![m.to.clone()];
+            if j.role == Role::Send && !j.withdraw {
+                if let Some(via) = &j.via {
+                    if s.settings.relays.contains(via) {
+                        targets.insert(0, via.clone())
+                    }
+                } else {
+                    targets.extend(s.settings.relays.iter().filter(|p| **p != m.to).cloned());
+                }
+            }
+            (j.clone(), targets)
+        };
+        let to = &job.offer.manifest.to;
+        for target in targets.drain(..) {
+            let Ok(c) = self.connect(&target).await else {
+                continue;
+            };
+            let Ok((mut tx, mut rx)) = c.open_bi().await else {
+                continue;
+            };
+            if job.withdraw {
+                write(&mut tx, &Request::Withdraw(id.into())).await?;
+                let result: Reply = read(&mut rx).await?;
+                let mut s = self.state.lock().await;
+                let j = s.jobs.get_mut(id).unwrap();
+                if let Reply::Delivered(sig) = result {
+                    endpoint(to)?
+                        .verify(&receipt(&j.offer), &sig)
+                        .map_err(|_| anyhow!("Unconfirmed delivery"))?;
+                    j.receipt = Some(sig);
+                    j.change("Completed");
+                } else {
+                    ensure!(matches!(result, Reply::Declined));
+                }
+                j.withdraw = false;
+                self.persist(j)?;
+                return Ok(());
+            }
+            if write(&mut tx, &Request::Offer(job.offer.clone()))
+                .await
+                .is_err()
+            {
+                continue;
+            }
+            let Ok(Ok(mut reply)) = timeout(Duration::from_secs(10), read::<Reply>(&mut rx)).await
+            else {
+                continue;
+            };
+            self.state
+                .lock()
+                .await
+                .seen
+                .insert(target.clone(), Instant::now());
+            if let Reply::Receive(offsets) = reply {
+                let entries = &job.offer.manifest.entries;
+                ensure!(offsets.len() == entries.len());
+                let mut progress = 0;
+                let mut buf = vec![0; 256 * 1024];
+                for (i, e) in entries.iter().enumerate() {
+                    if e.dir {
+                        continue;
+                    }
+                    let mut f =
+                        tokio::fs::File::open(self.root.join(id).join(i.to_string())).await?;
+                    ensure!(offsets[i] <= e.size);
+                    use tokio::io::AsyncSeekExt;
+                    f.seek(std::io::SeekFrom::Start(offsets[i])).await?;
+                    progress += offsets[i];
+                    loop {
+                        let n = f.read(&mut buf).await?;
+                        if n == 0 {
+                            break;
+                        }
+                        let mut s = self.state.lock().await;
+                        ensure!(
+                            s.settings.peers.contains_key(&target)
+                                && s.settings.peers.contains_key(to)
+                        );
+                        if job.role == Role::Relay {
+                            ensure!(
+                                s.settings.host
+                                    && s.settings.peers.contains_key(&job.offer.manifest.from)
+                            );
+                        }
+                        if &target != to {
+                            ensure!(s.settings.relays.contains(&target));
+                        }
+                        let j = s.jobs.get_mut(id).unwrap();
+                        ensure!(!j.done());
+                        j.status = "Active".into();
+                        progress += n as u64;
+                        j.progress = progress;
+                        drop(s);
+                        timeout(WAIT, tx.write_all(&buf[..n])).await??;
+                    }
+                }
+                tx.finish()?;
+                reply = read::<Reply>(&mut rx).await?;
+            }
+            let mut s = self.state.lock().await;
+            let j = s.jobs.get_mut(id).unwrap();
+            if j.done() {
+                return Ok(());
+            }
+            match reply {
+                Reply::Delivered(sig) => {
+                    endpoint(to)?
+                        .verify(&receipt(&job.offer), &sig)
+                        .map_err(|_| anyhow!("Unconfirmed delivery"))?;
+                    j.receipt = Some(sig);
+                    j.change("Completed");
+                    self.persist(j)?;
+                    self.clean(j);
+                }
+                Reply::Declined if &target == to || j.via.as_ref() == Some(&target) => {
+                    j.change("Cancelled");
+                    self.persist(j)?;
+                    self.clean(j);
+                }
+                Reply::Stored if &target != to => {
+                    if j.via.is_none() {
+                        j.via = Some(target);
+                        j.change("Paused");
+                        self.persist(j)?;
+                    }
+                }
+                Reply::Wait if &target == to => {
+                    if j.role == Role::Send && j.status != "Invited" {
+                        j.change("Invited");
+                        self.persist(j)?;
+                    }
+                }
+                _ => continue,
+            }
+            return Ok(());
+        }
+        Ok(())
+    }
+}

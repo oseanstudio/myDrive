@@ -187,6 +187,7 @@ public sealed partial class MainWindow
             if (owner == BlipOwner && owner == recentOwner)
             {
                 recentRecipients = result.Deserialize<List<RecentRecipient>>() ?? new();
+                if (IrohMode) recentRecipients.RemoveAll(r => !KnownRecipients(owner).Any(d => d.Peer == r.peer));
                 RenderRecipientRows();
             }
         }
@@ -234,7 +235,7 @@ public sealed partial class MainWindow
                 suggestion.Focus(FocusState.Keyboard);
             }
         };
-        var find = QuickIcon("\uE721", "Search Blip by name or email", () => QueueRecipientLookup(immediate: true));
+        var find = QuickIcon("\uE721", IrohMode ? "Find paired devices" : "Search Blip by name or email", () => QueueRecipientLookup(immediate: true));
         find.IsEnabled = search.IsEnabled;
         var input = new Grid { ColumnSpacing = 4 };
         input.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -245,7 +246,7 @@ public sealed partial class MainWindow
         input.Children.Add(search);
         Grid.SetColumn(find, 2);
         input.Children.Add(find);
-        ToolTipService.SetToolTip(search, "Search by name, email address, or device name");
+        ToolTipService.SetToolTip(search, IrohMode ? "Search by device name" : "Search by name, email address, or device name");
         page.Children.Add(input);
         recipientRows = new StackPanel { Spacing = 3 };
         page.Children.Add(recipientRows);
@@ -270,7 +271,7 @@ public sealed partial class MainWindow
         searchedQuery = query;
         searchMessage = "";
         directoryRecipients = new();
-        if (owner.Length > 0 && query.Length > 0)
+        if (!IrohMode && owner.Length > 0 && query.Length > 0)
         {
             recipientLookup = new CancellationTokenSource();
             searchMessage = "Searching Blip…";
@@ -367,7 +368,7 @@ public sealed partial class MainWindow
             AddUnlistedSends();
             return;
         }
-        var myDevices = devices.Where(d => d.Peer.StartsWith(ownAccount + ":", StringComparison.OrdinalIgnoreCase))
+        var myDevices = devices.Where(d => IrohMode || d.Peer.StartsWith(ownAccount + ":", StringComparison.OrdinalIgnoreCase))
             .OrderBy(d => d.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToList();
         var saved = recentRecipients.Where(r => r.archived == null &&
             !r.Account.Equals(ownAccount, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -390,13 +391,13 @@ public sealed partial class MainWindow
             }
         }
 
-        if (myDevices.Count > 0) rows.Children.Add(QuickText("My devices", 12, true));
+        if (myDevices.Count > 0) rows.Children.Add(QuickText(IrohMode ? "Paired devices" : "My devices", 12, true));
         foreach (var device in myDevices)
         {
             var recent = recentRecipients.Find(r => r.peer.Equals(device.Peer, StringComparison.OrdinalIgnoreCase));
             AddRecipientRow(rows, owner, BlipDeviceName(device), device, null, active, deviceShortcut: true, nickname: recent?.nickname);
         }
-        AddPeople("People", previous.Concat(others).ToList());
+        if (!IrohMode) AddPeople("People", previous.Concat(others).ToList());
         var archived = recentRecipients.Where(r => r.archived != null).ToList();
         if (archived.Count > 0)
         {
@@ -475,7 +476,7 @@ public sealed partial class MainWindow
             void Add(string label, string description, Func<Preferences, List<string>> allowed)
             {
                 var account = owner.Split(':')[0];
-                var preferences = Preferences.Current;
+                var preferences = TransferPolicy;
                 var toggle = new ToggleButton { Content = label, FontSize = 11, MinWidth = 0, MinHeight = 26,
                     Padding = new Thickness(4, 2, 4, 2), IsChecked = preferences.BlipAutoOpenAccount.Equals(account,
                         StringComparison.OrdinalIgnoreCase) && allowed(preferences).Contains(device.Peer, StringComparer.OrdinalIgnoreCase) };

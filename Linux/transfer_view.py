@@ -265,7 +265,10 @@ class TransferView:
                 t["transfer_id"], t.get("status", ""), bool(t.get("completed")), bool(t.get("has_error"))
             ) for t in transports))
             relay = {}
-            if (self.relay_waiting or monotonic() >= self.next_relay_discovery or states != self.relay_states
+            if snapshot["status"].get("iroh_id"):
+                self.relay_waiting = snapshot.get("holding", 0)
+                self.relay_queued = []
+            elif (self.relay_waiting or monotonic() >= self.next_relay_discovery or states != self.relay_states
                     or any(t.get("status") in self.LIVE and not t.get("dismissed") and not t.get("completed")
                            for t in transports)):
                 command = core("relay.tick", payload={
@@ -304,7 +307,7 @@ class TransferView:
                 links = preferences.get("blip_open", True) and permission.get("links")
                 state = transfer.get("status")
                 locations = transfer.get("link_files", [])
-                if packet(transfer):
+                if packet(transfer) and not snapshot["status"].get("iroh_id"):
                     if relay.get("action") != "deliver" or relay.get("id") != transfer_id:
                         continue
                     locations = relay["paths"]
@@ -385,6 +388,59 @@ class TransferView:
                 and self.app.stack.get_visible_child_name() == "Send"):
             self.render()
 
+    def change_transport(self, enabled):
+        if any(t.get("status") == "Active" for t in self.snapshot.get("transfers", [])):
+            self.app.announce("Finish the current transfer before switching.")
+            return
+        def changed(_):
+            self.snapshot = {}
+            self.identity = ""
+            self.error = ""
+            self.render()
+            self.refresh(False)
+        self.app.work("blip", "Switch transport", lambda: self.blip.change_transport(enabled), changed, queue=True)
+
+    def iroh_devices(self):
+        snapshot = self.snapshot
+        owner = self.owner(snapshot)
+        code = Gtk.Entry(text=snapshot["status"]["iroh_id"], editable=False)
+        name = Gtk.Entry(placeholder_text="Device name")
+        key = Gtk.Entry(placeholder_text="Other device ID")
+        host = Gtk.CheckButton(label="Store offline transfers for paired devices", active=snapshot["host"])
+        group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        choices = []
+        for device in snapshot["devices"]:
+            peer = device["peer"]
+            rank = snapshot["relays"].index(peer) + 1 if peer in snapshot["relays"] else 0
+            relay = Gtk.CheckButton(label=f"Relay {rank}" if rank else "Relay", active=bool(rank))
+            forget = Gtk.CheckButton(label="Forget")
+            group.append(row(device["name"], device["iroh_id"][:10], relay, forget))
+            choices.append((device, relay, forget))
+        def apply():
+            commands = []
+            if key.get_text() or name.get_text():
+                commands.append(("pair", dict(id=key.get_text(), name=name.get_text())))
+            if host.get_active() != snapshot["host"]:
+                commands.append(("host", dict(enabled=host.get_active())))
+            for device, relay, forget in choices:
+                if forget.get_active():
+                    commands.append(("forget", dict(id=device["iroh_id"])))
+                elif relay.get_active() != (device["peer"] in snapshot["relays"]):
+                    commands.append(("relay", dict(id=device["iroh_id"], enabled=relay.get_active())))
+            def update():
+                for action, args in commands:
+                    self.blip.iroh_request(action, owner=owner, **args)
+                    if action == "forget":
+                        rules = read_settings("blip-permissions.json", {})
+                        peer = next(d["peer"] for d in snapshot["devices"] if d["iroh_id"] == args["id"])
+                        rules.get(owner.partition(":")[0], {}).pop(peer, None)
+                        save_settings("blip-permissions.json", rules)
+            self.app.work("blip", "Update Iroh devices", update, lambda _: self.refresh(False), queue=True)
+        self.app.dialog("Iroh devices", "Save", [
+            label("Exchange and verify IDs on both devices."), code, name, key, host,
+            Gtk.Label(label="Trusted relays can read stored files. Pair all three devices and trust the same relay at both ends. Relays are tried in the order enabled.", wrap=True, max_width_chars=40),
+            self.app.scrolled_list(group, height=170)], apply)
+
     def render(self):
         self.needs_render = False
         focused = self.recipient_entry.is_focus()
@@ -396,7 +452,15 @@ class TransferView:
         identity = self.owner(self.snapshot)
         if self.error:
             self.page.append(Gtk.Label(label=self.error, xalign=0, wrap=True, max_width_chars=38))
-        if self.error and getattr(self.blip, "arguments", None) is None:
+        if not self.app.fixture:
+            enabled = self.blip.iroh
+            modes = Gtk.Box(spacing=6)
+            if enabled and identity:
+                modes.append(button("Iroh devices", self.iroh_devices))
+            modes.append(button("Use Blip" if enabled else "Use Iroh without an account",
+                                lambda: self.change_transport(not enabled)))
+            self.page.append(modes)
+        if self.error and not getattr(self.blip, "iroh", False) and getattr(self.blip, "arguments", None) is None:
             self.page.append(button("Set up Blip…", self.set_up_blip))
         status = self.snapshot.get("status", {})
         if status and not identity and not status.get("desktop_session"):
@@ -480,7 +544,7 @@ class TransferView:
         self.searched_query = term
         self.directory_recipients = []
         self.search_status = ""
-        if term and owner:
+        if term and owner and not getattr(self.blip, "iroh", False):
             self.search_status = "Searching Blip…"
             self.search_lookup = (owner, term)
             if immediate:
@@ -554,10 +618,10 @@ class TransferView:
         details = self.recent_details(owner)
         catalog = self.catalog(owner)
         account_prefix = owner.partition(":")[0] + ":"
-        my_devices = {peer for peer in known if peer.startswith(account_prefix)}
+        my_devices = {peer for peer in known if getattr(self.blip, "iroh", False) or peer.startswith(account_prefix)}
         aliases = {entry["peer"]: entry.get("nickname") for entry in self.recent_recipients}
         recents = [entry for entry in self.recent_recipients
-                   if not entry.get("archived") and entry["peer"] not in my_devices]
+                   if not getattr(self.blip, "iroh", False) and not entry.get("archived") and entry["peer"] not in my_devices]
         if recents:
             self.recipient_rows.append(label("Recent recipients", "heading"))
         groups = defaultdict(list)
@@ -1522,7 +1586,7 @@ class TransferView:
             names[sender] = title or self.fallback_name(sender)
         group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         handoff = Gtk.CheckButton(label="Automatic handoff", active=bool(saved.get("_relay", {}).get("enabled")))
-        if not sender:
+        if not sender and not getattr(self.blip, "iroh", False):
             handoff.set_tooltip_text("Relay myDrive sends between your devices with Receive files enabled")
             group.append(handoff)
         by_peer = {d["peer"].lower(): d for d in devices if exact_peer(d.get("peer"))}

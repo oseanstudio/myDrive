@@ -3,6 +3,7 @@ mod blip_recents;
 mod client;
 mod cloud;
 mod desktop_update;
+mod iroh_transfer;
 mod model;
 mod mcp;
 mod relay;
@@ -209,6 +210,13 @@ fn main() {
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if command == "--blip-engine" || (cfg!(windows) && command == "--windows-blip") {
             std::process::exit(blip::run(arguments));
+        }
+        if command == "--iroh-engine" {
+            if let Err(e) = iroh_transfer::run(arguments) {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+            return;
         }
         if command == "--cloud-worker" {
             let Some(root) = arguments.next() else { return };

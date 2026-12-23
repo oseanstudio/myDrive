@@ -4,6 +4,7 @@ The mobile source uses public libraries; no packaged Blip engine, session databa
 
 | Component | Version | Upstream / license |
 | --- | --- | --- |
+| Iroh (account-free transfers) | 1.7.0 | https://github.com/n0-computer/iroh - MIT or Apache-2.0. See Iroh/Cargo.lock for Rust dependencies. |
 | SMBJ (Android SMB2/3 client) | 0.15.0 | https://github.com/hierynomus/smbj — Apache-2.0 |
 | AMSMB2 (iOS SMB client) | 4.0.3 | https://github.com/amosavian/AMSMB2 — see upstream LGPL-2.1 license and individual source notices, plus bundled libsmb2 |
 | AndroidX / Jetpack Compose / Material | Pinned in Android Gradle files | https://android.googlesource.com/platform/frameworks/support/ — Apache-2.0 |

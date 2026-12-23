@@ -20,11 +20,14 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 
 @Composable fun DevicesPanel(model: DriveModel,onAdd:()->Unit,onEdit:(Device)->Unit,onPick:()->Unit) {
+    var showIroh by remember { mutableStateOf(false) }
+    if (showIroh) IrohDialog(model) { showIroh = false }
     LazyColumn(contentPadding=PaddingValues(20.dp,12.dp,20.dp,100.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {
             Text("Your devices",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
             Text("Browse shared folders. Send files wherever you are.",color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        item { Button(onClick = { showIroh = true }, modifier = Modifier.fillMaxWidth()) { Text("Send and receive with Iroh") } }
         item {
             Card(onClick=onPick,colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
                 Row(Modifier.fillMaxWidth().padding(20.dp),verticalAlignment=Alignment.CenterVertically) {

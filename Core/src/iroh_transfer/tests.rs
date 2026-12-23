@@ -1,0 +1,145 @@
+use super::*;
+
+fn entry(name: &str, dir: bool) -> Entry {
+    Entry {
+        name: name.into(),
+        dir,
+        size: 0,
+        hash: [0; 32],
+    }
+}
+
+#[test]
+fn unsafe_or_ambiguous_manifests_fail_before_writing() {
+    let mut m = Manifest {
+        id: "0".repeat(32),
+        from: "".into(),
+        to: "".into(),
+        entries: vec![],
+    };
+    for bad in [
+        "",
+        "/tmp",
+        "../secret",
+        "a\\b",
+        "C:foo",
+        "file:stream",
+        "a//b",
+        "a/../b",
+        "prn.txt",
+        "aux",
+        "NUL .txt",
+        "x.",
+        ".stfolder",
+        "a/b",
+    ] {
+        m.entries = vec![entry(bad, false)];
+        assert!(storage::validate(&m).is_err(), "{bad}");
+    }
+    m.entries = vec![
+        entry("root", true),
+        entry("root/x", false),
+        entry("root/X", false),
+    ];
+    assert!(storage::validate(&m).is_err());
+    m.entries.pop();
+    storage::validate(&m).unwrap();
+    m.id = "../bad".into();
+    assert!(storage::validate(&m).is_err());
+}
+
+#[test]
+fn staged_files_are_immutable_and_downloads_do_not_overwrite() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("profile");
+    fs::create_dir(&root)?;
+    let source = tmp.path().join("input");
+    fs::create_dir(&source)?;
+    let out = tmp.path().join("out");
+    fs::create_dir(&out)?;
+    fs::write(source.join("x.txt"), b"original")?;
+    fs::write(source.join(".DS_Store"), b"junk")?;
+    fs::create_dir(source.join("empty"))?;
+    let key = SecretKey::from_bytes(&[1; 32]);
+    let job = storage::stage(
+        &root,
+        vec![source.clone()],
+        peer(key.public()),
+        peer(SecretKey::from_bytes(&[2; 32]).public()),
+        &key,
+    )?;
+    let mut m = job.offer.manifest;
+    let from = endpoint(&m.from)?;
+    from.verify(&serde_json::to_vec(&m)?, &job.offer.signature)
+        .unwrap();
+    assert_eq!(m.entries.len(), 3);
+    fs::write(source.join("x.txt"), b"changed")?;
+    fs::write(out.join("input"), b"existing")?;
+    storage::publish(&root.join(&m.id), &out, &m)?;
+    assert_eq!(fs::read(out.join("input"))?, b"existing");
+    assert_eq!(fs::read(out.join("input (1)/x.txt"))?, b"original");
+    assert!(out.join("input (1)/empty").is_dir());
+    m.to = m.from.clone();
+    assert!(from
+        .verify(&serde_json::to_vec(&m)?, &job.offer.signature)
+        .is_err());
+    assert!(storage::stage(&root, vec![root.clone()], "".into(), "".into(), &key).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_privileges_and_identity_survive_restart() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("profile");
+    let downloads = tmp.path().join("downloads");
+    let (node, lock) = Node::open(root.clone(), downloads.clone()).await?;
+    let me = node.me.clone();
+    assert!(Node::open(root.clone(), downloads.clone()).await.is_err());
+    let sender = SecretKey::from_bytes(&[3; 32]).public();
+    let relay = SecretKey::from_bytes(&[4; 32]).public();
+    let src = tmp.path().join("hello.txt");
+    fs::write(&src, b"hello")?;
+    let send = json!({"action":"send","peer":peer(sender),"paths":[src]});
+    assert!(node.command(send.clone()).await.is_err());
+    let mut m = Manifest {
+        id: "1".repeat(32),
+        from: peer(sender),
+        to: me.clone(),
+        entries: vec![entry("x", false)],
+    };
+    for key in [sender, relay] {
+        node.command(json!({"action":"pair","id":key.to_string(),"name":"Test"}))
+            .await?;
+    }
+    let allowed =
+        |s: &Settings, m: &Manifest, remote: EndpointId| node.incoming_allowed(s, m, &peer(remote));
+    let cfg = node.state.lock().await.settings.clone();
+    assert!(allowed(&cfg, &m, sender));
+    assert!(!allowed(&cfg, &m, relay));
+    node.command(json!({"action":"relay","id":relay.to_string(),"enabled":true}))
+        .await?;
+    let cfg = node.state.lock().await.settings.clone();
+    assert!(allowed(&cfg, &m, relay));
+    m.to = peer(relay);
+    assert!(!allowed(&cfg, &m, sender));
+    node.command(json!({"action":"host","enabled":true}))
+        .await?;
+    assert!(allowed(&node.state.lock().await.settings, &m, sender));
+    node.command(send).await?;
+    node.ep.close().await;
+    drop(lock);
+    let (node, _lock) = Node::open(root, downloads).await?;
+    assert_eq!(node.me, me);
+    assert_eq!(
+        node.command(json!({"action":"activity"})).await?["entries"][0]["status"],
+        "Pending"
+    );
+    node.command(json!({"action":"forget","id":sender.to_string()}))
+        .await?;
+    assert_eq!(
+        node.command(json!({"action":"poll"})).await?["transfers"][0]["status"],
+        "Cancelled"
+    );
+    node.ep.close().await;
+    Ok(())
+}

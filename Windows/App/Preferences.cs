@@ -2,6 +2,8 @@ using System.Text.Json;
 namespace MyDrive;
 public sealed class Preferences
 {
+    public bool UseIroh {get;set;}
+    public Preferences? IrohPermissions {get;set;}
     public string Theme {get;set;}="System";
     public bool AutoInstallUpdates {get;set;}
     public bool BlipAutoOpenLinks {get;set;}=true;

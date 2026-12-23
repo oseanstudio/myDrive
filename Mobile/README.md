@@ -2,6 +2,12 @@
 
 Native iPhone/iPad and Android clients with a device-first sharing layout inspired by Blip, plus direct SMB2/3 browsing over an existing Tailscale connection. This preview uses your installed Blip app for Blip-account transfers; it does not embed the Windows-only private Blip engine.
 
+## Account-free transfers
+
+Choose **Send and receive with Iroh** from Devices. Pair by exchanging and verifying IDs on both devices. Leave the Iroh view active during transfers. The preview supports files, links, text, manual approval, trusted web links, and offline handoff. See [pairing and relay setup](../docs/IROH.md).
+
+The build scripts require Rust and Cargo. For iPhone use `rustup target add aarch64-apple-ios`. For the simulator use `aarch64-apple-ios-sim` on Apple silicon or `x86_64-apple-ios` on Intel. For Android use `rustup target add aarch64-linux-android x86_64-linux-android` and NDK 28.2.13676358. Use the platform build scripts to package the required native libraries.
+
 ## What is implemented
 
 | Capability | Android | iPhone/iPad source |

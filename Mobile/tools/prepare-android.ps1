@@ -42,13 +42,13 @@ $env:ANDROID_SDK_ROOT=$sdk
 $cli=Join-Path $sdk 'cmdline-tools\latest\bin\android.exe'
 if(Test-Path -LiteralPath $cli){
     # New Android CLI uses slash-separated package IDs and accepts one package per call.
-    foreach($packageName in @('platform-tools','platforms/android-36','build-tools/35.0.0')){
+    foreach($packageName in @('platform-tools','platforms/android-36','build-tools/35.0.0','ndk/28.2.13676358')){
         & $cli sdk --sdk $sdk install $packageName
         if($LASTEXITCODE -ne 0){throw "Android SDK package install failed: $packageName"}
     }
 }else{
     $manager=Join-Path $sdk 'cmdline-tools\latest\bin\sdkmanager.bat'
-    & $manager --sdk_root=$sdk 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0'
+    & $manager --sdk_root=$sdk 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
     if($LASTEXITCODE -ne 0){throw 'Android SDK install failed. Review any requested SDK licenses.'}
 }
 @{java=$env:JAVA_HOME;gradle=(Join-Path $root 'gradle-8.13\bin\gradle.bat');sdk=$sdk;jdkHash=$asset.checksum;gradleHash=$gradleHash;toolsHash=$archive.complete.checksum.InnerText}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $root 'tools.json')

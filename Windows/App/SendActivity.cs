@@ -21,8 +21,12 @@ public sealed partial class MainWindow
         if (currentView == "activity") Render();
         try
         {
-            if (retry && id != null) await blip.RetryAsync(owner, id);
-            var reply = await blip.ActivityAsync(owner);
+            if (retry && id != null)
+            {
+                if (IrohMode) await IrohCall(new { action = "retry", owner, id });
+                else await blip.RetryAsync(owner, id);
+            }
+            var reply = IrohMode ? await IrohCall(new { action = "activity", owner }) : await blip.ActivityAsync(owner);
             if (owner == BlipOwner) sendActivity = reply;
         }
         catch (Exception error)

@@ -215,6 +215,10 @@ class Blip:
 
     def __init__(self):
         state_home = Path(os.environ.get("XDG_RUNTIME_DIR", f"/tmp/mydrive-{os.getuid()}"))
+        self.iroh = read_settings("transport.json", {}).get("iroh") is True
+        self.iroh_lock = threading.RLock()
+        self.iroh_process = None
+        self.iroh_inbox = None
         self.run_dir = state_home / "mydrive-blip"
         self.standalone = DATA / "Blip" / "profile"
         self.desktop_state = DATA.parent / "net.blip.desktop" / "state.dat"
@@ -317,7 +321,57 @@ class Blip:
             raise RuntimeError(error)
         return result
 
+    def change_transport(self, enabled):
+        with self.iroh_lock:
+            self.stop()
+            save_settings("transport.json", {"iroh": enabled})
+            self.iroh = enabled
+
+    def iroh_request(self, action, **payload):
+        with self.iroh_lock:
+            if not self.iroh:
+                raise RuntimeError("Select Iroh first.")
+            child = self.iroh_process
+            if child is None or child.poll() is not None or self.iroh_inbox != self.inbox:
+                self.stop_iroh()
+                child = subprocess.Popen([self.executable, "--iroh-engine", str(DATA / "Iroh"), str(self.inbox)],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+                self.iroh_process = child
+                self.iroh_inbox = self.inbox
+            child.stdin.write(json.dumps(dict(action=action, **payload)) + "\n")
+            child.stdin.flush()
+            line = child.stdout.readline()
+            if not line:
+                raise RuntimeError("Iroh stopped unexpectedly.")
+            reply = json.loads(line)
+            if not reply.get("ok"):
+                raise RuntimeError(reply.get("error", "Iroh request failed."))
+            return reply
+
+    def stop_iroh(self):
+        with self.iroh_lock:
+            child = self.iroh_process
+            self.iroh_process = None
+            if child is not None:
+                child.stdin.close()
+                child.stdout.close()
+                try:
+                    child.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    child.terminate()
+
     def request(self, command, *values):
+        if self.iroh:
+            args = {}
+            if command in {"accept", "accept-manual"}:
+                args["id"] = values[0]
+            elif command in {"retry", "cancel"}:
+                args.update(owner=values[0], id=values[1])
+            elif command == "send":
+                args.update(peer=values[0], paths=list(map(str, values[2:])))
+            elif command == "activity":
+                args["owner"] = values[0]
+            return self.iroh_request(command, **args)
         self.prepare()
         if command in {"accept", "accept-manual"}:
             return self.invoke(command, "--id", values[0], "--execute")
@@ -335,6 +389,8 @@ class Blip:
         return self.invoke(command)
 
     def monitor(self, background=True, setup=False):
+        if self.iroh:
+            return self.iroh_request("poll")
         self.prepare(download=setup)
         if background and (self.host is None or self.host.poll() is not None) and time.monotonic() >= self.next_start:
             self.next_start = time.monotonic() + 30
@@ -397,6 +453,7 @@ class Blip:
             self.host_buffer += part
 
     def stop(self):
+        self.stop_iroh()
         if self.host is not None:
             self.host.stdin.close()
             self.host.stdout.close()
