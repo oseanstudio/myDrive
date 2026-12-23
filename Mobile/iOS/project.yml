@@ -24,6 +24,8 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Info.plist
         CODE_SIGN_STYLE: Automatic
+        OTHER_LDFLAGS: '$(inherited) "$(SRCROOT)/libmydrive_iroh.a" -framework Security -framework SystemConfiguration -framework CoreFoundation -lresolv -liconv'
+
     dependencies:
       - package: AMSMB2
   myDriveTests:

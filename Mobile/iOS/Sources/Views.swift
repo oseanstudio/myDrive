@@ -10,6 +10,12 @@ struct DevicesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Browse shared folders. Send files wherever you are.").foregroundStyle(.secondary)
+                NavigationLink {
+                    IrohView()
+                } label: {
+                    Label("Send and receive with Iroh", systemImage: "arrow.left.arrow.right.circle.fill")
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                }.buttonStyle(.borderedProminent)
                 Button(action: pick) {
                     HStack(spacing: 18) { Image(systemName: "paperplane.fill").font(.largeTitle); VStack(alignment: .leading) { Text("Send with Blip").font(.headline); Text("Choose files, then Blip in the share sheet").font(.subheadline) }; Spacer() }.padding(20).frame(maxWidth: .infinity).background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
                 }.buttonStyle(.plain)
@@ -156,4 +162,5 @@ struct SettingsView: View {
             Section("Connections") { Text("Keep Tailscale running on the phone and computer for remote SMB access."); Text("Blip sends use the installed Blip app's account through the iOS share sheet."); Text("Syncthing continues syncing your paired computers. Phone folder synchronization is not part of this preview.") }
             Section("About") { Text("myDrive 0.4.0 mobile preview"); Text("SMB via AMSMB2 4.0.3"); Link("Blip for iPhone", destination: URL(string: "https://apps.apple.com/app/id6463305181")!); Link("Open-source components", destination: URL(string: "https://github.com/amosavian/AMSMB2")!) }
         }.navigationTitle("Settings").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
+}
 }

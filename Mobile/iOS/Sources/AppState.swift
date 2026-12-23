@@ -148,7 +148,7 @@ import UIKit
     }
     func loadReceived() {
         do { guard let folder = try resolveReceived() else { return }; let access = folder.startAccessingSecurityScopedResource(); defer { if access { folder.stopAccessingSecurityScopedResource() } }; receivedEntries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles).filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true } }
-        catch { error = "The selected received folder is unavailable. Choose it again." }
+        catch { self.error = "The selected received folder is unavailable. Choose it again." }
     }
     func importReceived(_ source: URL) {
         Task { do { guard let folder = try resolveReceived() else { return }; let target = try await Task.detached { let access = folder.startAccessingSecurityScopedResource(); defer { if access { folder.stopAccessingSecurityScopedResource() } }; let directory = LocalStore.received.appendingPathComponent(UUID().uuidString); try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true); let target = directory.appendingPathComponent(source.lastPathComponent); try FileManager.default.copyItem(at: source, to: target); return target }.value; update(Transfer(name: target.lastPathComponent, device: "Blip received folder", direction: "Incoming", state: "Imported", localPath: target.path)); tab = 2 } catch { self.error = "The received file could not be imported. Wait until Blip finishes receiving it, then try again." } }
