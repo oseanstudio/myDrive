@@ -10,6 +10,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=17.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$OUT/Rust}"
 if [[ "${1:-}" == "--device" ]]; then
   RUST_TARGET=aarch64-apple-ios
+  export CFLAGS_aarch64_apple_ios="-miphoneos-version-min=$IPHONEOS_DEPLOYMENT_TARGET"
 elif [[ "$(uname -m)" == "arm64" ]]; then
   RUST_TARGET=aarch64-apple-ios-sim
 else
