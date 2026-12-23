@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct BlipView: View {
     @ObservedObject var receiver: BlipReceiver
     var incomingNoticeID: String? = nil
+    @State private var showIroh = false
     @State private var query = ""
     @State private var dropPeer: String?
     @State private var permissionSender: String?
@@ -15,12 +16,23 @@ struct BlipView: View {
 
     private var recipientsView: some View {
         LazyVStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if receiver.iroh {
+                    Button(showIroh ? "Done" : "Iroh devices") { showIroh.toggle() }
+                        .disabled(!receiver.connected)
+                }
+                Button(receiver.iroh ? "Use Blip" : "Use Iroh without an account") {
+                    showIroh = false
+                    receiver.switchTransport()
+                }
+            }.controlSize(.small).disabled(receiver.switching)
+            if receiver.iroh && showIroh { IrohDevicesView(receiver: receiver) }
             if !receiver.connected {
                 Text(receiver.state).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             searchRow
             if receiver.connected { recipientPanel }
-            if receiver.canSetUpBlip {
+            if !receiver.iroh && receiver.canSetUpBlip {
                 Button("Set up Blip…", action: receiver.setUpBlip).controlSize(.small)
             }
             if receiver.needsSignIn {
@@ -96,11 +108,11 @@ struct BlipView: View {
                 }
             } else {
                 let account = receiver.account.lowercased()
-                let mine = available.filter { accountPart($0.peer) == account }
-                let contacts = contactGroups(available, excluding: account)
+                let mine = available.filter { receiver.iroh || accountPart($0.peer) == account }
+                let contacts = receiver.iroh ? [] : contactGroups(available, excluding: account)
                 unlistedSends(excluding: mine.map(\.peer) + contacts.flatMap { [$0.id + ":"] + $0.devices.map(\.peer) })
                 if !mine.isEmpty {
-                    Text("My devices").font(.caption).fontWeight(.semibold)
+                    Text(receiver.iroh ? "Paired devices" : "My devices").font(.caption).fontWeight(.semibold)
                     ForEach(mine) { device in
                         recipientRow(deviceTitle(device, among: mine), peer: device, deviceShortcut: true)
                     }

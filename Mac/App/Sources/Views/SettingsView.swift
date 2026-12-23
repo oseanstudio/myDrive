@@ -106,7 +106,7 @@ private struct BlipSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Blip").fontWeight(.semibold)
+            Text(receiver.iroh ? "Iroh" : "Blip").fontWeight(.semibold)
             HStack {
                 Text("Download folder")
                 Spacer(minLength: 4)
@@ -126,7 +126,7 @@ private struct BlipSettingsView: View {
             .accessibilityLabel("Change Blip download folder")
             .accessibilityValue(receiver.downloadDirectory.path)
             .help(receiver.downloadDirectory.path)
-            HandoffSettings(receiver: receiver)
+            if !receiver.iroh { HandoffSettings(receiver: receiver) }
             DisclosureGroup("Sender permissions") {
                 BlipSenderPermissionsView(receiver: receiver)
             }
