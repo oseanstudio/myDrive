@@ -6,6 +6,7 @@ mkdir -p "$OUT"
 command -v xcodegen >/dev/null || { echo 'Install XcodeGen, then rerun this script.'; exit 1; }
 WORK="$(mktemp -d "$OUT/Project.XXXXXX")"
 cp -R "$ROOT/Sources" "$ROOT/Tests" "$ROOT/Info.plist" "$ROOT/project.yml" "$WORK/"
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$OUT/Rust}"
 if [[ "${1:-}" == "--device" ]]; then
   RUST_TARGET=aarch64-apple-ios
