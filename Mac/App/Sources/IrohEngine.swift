@@ -97,3 +97,78 @@ struct IrohDevicesView: View {
         }
     }
 }
+
+struct IrohUsernamesView: View {
+    @ObservedObject var receiver: BlipReceiver
+    @State private var handle = ""
+    @State private var label = Host.current().localizedName ?? "Mac"
+    @State private var results: [BlipPeer] = []
+    @State private var status = ""
+    @State private var busy = false
+    @State private var selected = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                TextField("@username", text: $handle)
+                    .onChange(of: handle) { results = [] }
+                Button("Find") { change("lookup") }
+            }
+            if !status.isEmpty { Text(status).font(.caption).fixedSize(horizontal: false, vertical: true) }
+            ForEach(results) { device in
+                Button("Pair \(device.name) ? \(device.peer.suffix(6))") { change("pair", id: device.peer, name: device.name) }
+            }
+            DisclosureGroup("Publish or manage your username") {
+                Text("People who know your username can see published device names.").font(.caption)
+                TextField("Device name", text: $label)
+                HStack {
+                    Button("Publish this device") { change("publish", name: label) }
+                    Button("Hide") { change("hide") }
+                }
+                if !receiver.recipients.isEmpty {
+                    Picker("Paired device", selection: $selected) {
+                        Text("Choose device").tag("")
+                        ForEach(receiver.recipients) { device in
+                            Text(device.name).tag(device.peer.filter { $0 != "-" && $0 != ":" })
+                        }
+                    }
+                    HStack {
+                        Button("Allow") { change("allow", id: selected) }
+                        Button("Remove") { change("revoke", id: selected) }
+                    }.disabled(selected.isEmpty)
+                }
+            }
+        }.controlSize(.small).disabled(busy)
+            .onAppear { if !receiver.irohUsername.isEmpty { handle = "@" + receiver.irohUsername } }
+    }
+
+    private func change(_ action: String, id: String = "", name: String = "") {
+        guard !busy else { return }
+        busy = true
+        status = "Contacting the username directory?"
+        if action == "lookup" { results = [] }
+        let query = handle
+        let owner = receiver.recipientOwner
+        Task {
+            defer { busy = false }
+            do {
+                guard receiver.iroh, receiver.recipientOwner == owner else { return }
+                let reply = try await BlipMacClient.request(action == "pair" ? action : "username." + action,
+                    ["handle": query, "id": id, "name": name, "owner": owner])
+                switch action {
+                case "lookup":
+                    results = reply.array("devices").compactMap { entry in
+                        guard let entry = entry as? JSON else { return nil }
+                        return BlipPeer(peer: entry.str("id"), name: entry.str("name"))
+                    }
+                    status = results.isEmpty ? "No other devices listed under this username." : "Choose a device you recognize."
+                case "pair": status = "Paired \(name). Ask them to pair your device too."
+                case "publish": status = "This device is visible under @" + reply.str("handle") + "."
+                case "hide": status = "This device is hidden from username lookup."
+                case "allow": status = "Allowed. Publish from that device to make it visible."
+                default: status = "Removed from this username."
+                }
+                await receiver.refresh()
+            } catch { status = error.localizedDescription }
+        }
+    }
+}

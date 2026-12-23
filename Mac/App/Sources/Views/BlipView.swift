@@ -6,6 +6,7 @@ struct BlipView: View {
     @ObservedObject var receiver: BlipReceiver
     var incomingNoticeID: String? = nil
     @State private var showIroh = false
+    @State private var showUsernames = false
     @State private var query = ""
     @State private var dropPeer: String?
     @State private var permissionSender: String?
@@ -20,12 +21,15 @@ struct BlipView: View {
                 if receiver.iroh {
                     Button(showIroh ? "Done" : "Iroh devices") { showIroh.toggle() }
                         .disabled(!receiver.connected)
+                    Button("Usernames") { showUsernames.toggle() }.disabled(!receiver.connected)
                 }
                 Button(receiver.iroh ? "Use Blip" : "Use Iroh without an account") {
                     showIroh = false
+                    showUsernames = false
                     receiver.switchTransport()
                 }
             }.controlSize(.small).disabled(receiver.switching)
+            if receiver.iroh && showUsernames { IrohUsernamesView(receiver: receiver) }
             if receiver.iroh && showIroh { IrohDevicesView(receiver: receiver) }
             if !receiver.connected {
                 Text(receiver.state).font(.system(size: 12)).foregroundStyle(.secondary)

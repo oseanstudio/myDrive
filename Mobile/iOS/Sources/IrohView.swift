@@ -30,6 +30,7 @@ private struct IrohResponse: Decodable {
     let transfers: [IrohTransfer]?
     let relays: [String]?
     let host: Bool?
+    let handle, username: String?
 }
 
 private actor MobileIroh {
@@ -87,6 +88,11 @@ struct IrohView: View {
     @State private var code = ""
     @State private var text = ""
     @State private var problem = ""
+    @State private var handle = ""
+    @State private var directoryName = UIDevice.current.name
+    @State private var directoryStatus = ""
+    @State private var directoryDevices: [IrohDevice] = []
+    @State private var directoryBusy = false
     @State private var picker = false
     @State private var sending = false
     @State private var baseline = false
@@ -98,7 +104,31 @@ struct IrohView: View {
         List {
             if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
             Section {
-                DisclosureGroup("Pair a device") {
+                DisclosureGroup("Iroh usernames") {
+                    TextField("@username", text: $handle)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .onChange(of: handle) { _, _ in directoryDevices = [] }
+                    Button("Find devices") { directory("lookup") }
+                    if !directoryStatus.isEmpty { Text(directoryStatus).font(.caption) }
+                    ForEach(directoryDevices) { device in
+                        Button("Pair \(device.name) ? \(device.iroh_id.suffix(6))") { directory("pair", device: device) }
+                    }
+                    DisclosureGroup("Publish or manage your username") {
+                        Text("People who know your username can see published device names.").font(.caption)
+                        TextField("Device name", text: $directoryName)
+                        Button("Publish this device") { directory("publish") }
+                        Button("Hide this device") { directory("hide") }
+                        if let devices = snapshot?.devices, !devices.isEmpty {
+                            Menu("Manage other paired devices") {
+                                ForEach(devices) { device in
+                                    Button("Allow " + device.name) { directory("allow", device: device) }
+                                    Button("Remove " + device.name, role: .destructive) { directory("revoke", device: device) }
+                                }
+                            }
+                        }
+                    }
+                }.disabled(directoryBusy)
+                DisclosureGroup("Pair by device ID") {
                     if let id = snapshot?.status?.iroh_id {
                         Text(id).font(.caption.monospaced()).textSelection(.enabled)
                         ShareLink(item: id) { Label("Share my ID", systemImage: "square.and.arrow.up") }
@@ -186,6 +216,34 @@ struct IrohView: View {
         if on { approvals.insert(id) } else { approvals.remove(id) }
         UserDefaults.standard.set(Array(approvals), forKey: "irohLinks")
     }
+    private func directory(_ action: String, device: IrohDevice? = nil) {
+        guard !directoryBusy else { return }
+        directoryBusy = true
+        directoryStatus = "Contacting the username directory?"
+        if action == "lookup" { directoryDevices = [] }
+        let input = handle
+        Task {
+            defer { directoryBusy = false }
+            do {
+                let reply = try await engine.call(action == "pair" ? action : "username." + action,
+                    ["handle": input, "name": device?.name ?? directoryName, "id": device?.iroh_id ?? ""])
+                switch action {
+                case "lookup":
+                    directoryDevices = reply.devices ?? []
+                    directoryStatus = directoryDevices.isEmpty ? "No other devices listed under this username." : "Choose a device you recognize."
+                case "pair": directoryStatus = "Paired. Ask them to pair your device too."
+                case "publish":
+                    handle = "@" + (reply.handle ?? input)
+                    directoryStatus = "This device is visible under " + handle + "."
+                case "hide": directoryStatus = "This device is hidden from username lookup."
+                case "allow": directoryStatus = "Allowed. Publish from that device to make it visible."
+                default: directoryStatus = "Removed from this username."
+                }
+                await poll()
+            } catch { directoryStatus = error.localizedDescription }
+        }
+    }
+
     private func run(_ action: String, _ args: [String:Any]) {
         Task {
             do {
@@ -214,6 +272,7 @@ struct IrohView: View {
         do {
             let response = try await engine.call("poll")
             guard !Task.isCancelled, phase == .active else { return }
+            if snapshot == nil, let username = response.username { handle = "@" + username }
             snapshot = response
             for item in response.transfers ?? [] where item.direction == "Incoming" {
                 let approved = approvals.contains(item.peer) && LocalStore.autoOpenLinks && item.link_only
