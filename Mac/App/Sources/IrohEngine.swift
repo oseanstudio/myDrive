@@ -1,0 +1,100 @@
+import Foundation
+import SwiftUI
+
+// One serial request stream. Keep staging and pipe reads off the UI actor.
+actor IrohEngine {
+    static let shared = IrohEngine()
+    private var process: Process?
+    private var input: FileHandle?
+    private var output: FileHandle?
+    private var folder = ""
+
+    func close() {
+        try? input?.close()
+        process?.waitUntilExit()
+        input = nil
+        output = nil
+        process = nil
+    }
+
+    func exchange(_ data: Data, executable: URL, profile: String, downloads: String) throws -> Data {
+        if process?.isRunning != true || folder != downloads {
+            close()
+            let child = Process(), requests = Pipe(), replies = Pipe()
+            child.executableURL = executable
+            child.arguments = ["--iroh-engine", profile, downloads]
+            child.standardInput = requests
+            child.standardOutput = replies
+            child.standardError = FileHandle.nullDevice
+            try child.run()
+            process = child
+            folder = downloads
+            input = requests.fileHandleForWriting
+            output = replies.fileHandleForReading
+        }
+        do {
+            guard let input, let output else { throw CoreError(message: "Iroh is unavailable.") }
+            try input.write(contentsOf: data + Data([10]))
+            return try BlipMacClient.readReply(output)
+        } catch { close(); throw error }
+    }
+}
+
+struct IrohDevicesView: View {
+    @ObservedObject var receiver: BlipReceiver
+    @State private var name = ""
+    @State private var code = ""
+    @State private var error = ""
+    @State private var saving = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Iroh devices").fontWeight(.semibold)
+                Spacer()
+                Button("Copy my ID") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(receiver.irohID, forType: .string)
+                }
+            }
+            Text(receiver.irohID).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+            Text("Exchange and verify IDs on both devices.").font(.caption)
+            TextField("Other device name", text: $name)
+            HStack {
+                TextField("Other device ID", text: $code)
+                Button("Pair") { apply("pair", ["id": code, "name": name]) }
+                    .disabled(name.isEmpty || code.isEmpty)
+            }
+            Toggle("Store offline transfers for paired devices", isOn: Binding(
+                get: { receiver.irohHost }, set: { apply("host", ["enabled": $0]) }))
+            Text("Trusted relays can read stored files. Pair all three devices and trust the same relay at both ends. Relays are tried in the order enabled.").font(.caption)
+            ForEach(receiver.recipients) { peer in
+                let id = peer.peer.filter { $0 != "-" && $0 != ":" }
+                let rank = receiver.irohRelays.firstIndex(of: peer.peer)
+                HStack {
+                    Text(peer.name).lineLimit(1).help(id)
+                    Spacer()
+                    Toggle(rank.map { "Relay \($0 + 1)" } ?? "Relay", isOn: Binding(
+                        get: { rank != nil }, set: { apply("relay", ["id": id, "enabled": $0]) }))
+                    Button("Forget") { apply("forget", ["id": id], peer) }
+                }
+            }
+            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+        }.controlSize(.small).disabled(saving)
+    }
+
+    private func apply(_ command: String, _ body: JSON, _ peer: BlipPeer? = nil) {
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                guard receiver.iroh else { return }
+                _ = try await BlipMacClient.request(command, body)
+                if let peer { receiver.clearIrohTrust(peer) }
+                if command == "pair" { name = ""; code = "" }
+                error = ""
+                await receiver.refresh()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+

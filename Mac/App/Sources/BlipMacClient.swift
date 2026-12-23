@@ -8,6 +8,16 @@ import Foundation
     private var output: FileHandle?
 
     static func request(_ action: String, _ payload: JSON) async throws -> JSON {
+        if UserDefaults.standard.bool(forKey: "UseIroh") {
+            var request = payload
+            request["action"] = action
+            let downloads = PrefStore.shared.preferences.blipDownloadDirectory ?? BlipMacPaths.defaultReceivedDirectory.path
+            let bytes = try await IrohEngine.shared.exchange(JSONSerialization.data(withJSONObject: request),
+                executable: core.executable, profile: Paths.dataDir.appendingPathComponent("Iroh").path, downloads: downloads)
+            guard let reply = try JSONSerialization.jsonObject(with: bytes) as? JSON else { throw invalidReply }
+            guard reply.bool("ok") else { throw CoreError(message: reply.str("error")) }
+            return reply
+        }
         let reply = try await core.call(action: "blip.native." + action,
             request: ["payload": payload], timeout: 30)
         guard let result = reply as? JSON else { throw invalidReply }
@@ -15,6 +25,7 @@ import Foundation
     }
 
     func poll(checkHandoff: Bool = false) async throws -> JSON {
+        if UserDefaults.standard.bool(forKey: "UseIroh") { return try await Self.request("poll", [:]) }
         if process?.isRunning != true {
             stop()
             let child = Process()
@@ -66,7 +77,7 @@ import Foundation
         CoreError(message: "Blip returned an unreadable response. Wait a moment and try again.")
     }
 
-    nonisolated private static func readReply(_ handle: FileHandle) throws -> Data {
+    nonisolated static func readReply(_ handle: FileHandle) throws -> Data {
         var reply = Data()
         while reply.count < 64 * 1024 * 1024 {
             let bytes = handle.availableData
