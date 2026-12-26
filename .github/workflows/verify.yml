@@ -23,7 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/../mydrive-tests
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     steps:
@@ -35,7 +34,9 @@ jobs:
       - run: python3 -B tests/linux-link-receipts.py
       - run: python3 -B tests/evals/test_score.py
       - id: rust
-        run: echo "version=$(rustc -V | cut -d' ' -f2,3 | tr -d ' (')" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/mydrive-tests" >> "$GITHUB_ENV"
+          echo "version=$(rustc -V | cut -d' ' -f2,3 | tr -d ' (')" >> "$GITHUB_OUTPUT"
       - name: Reuse debug dependencies across verification runs
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
