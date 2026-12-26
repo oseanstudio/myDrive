@@ -82,7 +82,7 @@ jobs:
         shell: pwsh
         run: |
           $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'mydrive-rust'
-          cargo test --locked --manifest-path Core/Cargo.toml
+          cargo test --release --locked --manifest-path Core/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --locked --release --manifest-path Core/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -19,9 +19,9 @@ download https://static.blip.net/linux/blip-1.2.8-linux-amd64.tar.gz "$build/bli
     59fd1020f7f193aae4373f45f39bf39e9e3337bf0af6ede91bdb1c8e4c1ac463
 tar -xOf "$build/blip.tar.gz" blip-1.2.8/lib/runtime/lib/libblip-jni.so > "$build/libblip-jni.so"
 
-cargo test --locked --manifest-path Core/Cargo.toml
+cargo test --release --locked --manifest-path Core/Cargo.toml
 MYDRIVE_BLIP_LIBRARY="$build/libblip-jni.so" \
-    cargo test --locked --manifest-path Core/Cargo.toml private_host_starts_without_java -- --ignored
+    cargo test --release --locked --manifest-path Core/Cargo.toml private_host_starts_without_java -- --ignored
 cargo build --release --locked --manifest-path Core/Cargo.toml
 install -Dm755 "$CARGO_TARGET_DIR/release/mydrive-core" "$appdir/usr/bin/mydrive-core"
 (cd Core/SmbHost && CGO_ENABLED=0 GOTOOLCHAIN=local go run build.go "$appdir/usr/bin")
@@ -94,5 +94,5 @@ mkdir "$build/notice-check"
 test -s "$build/notice-check/squashfs-root/usr/share/doc/mydrive/ThirdPartyNotices.txt"
 test -s "$build/notice-check/squashfs-root/usr/share/doc/mydrive/AppImage-Runtime.txt"
 MYDRIVE_UPDATE_FIXTURE_PACKAGE="$output" MYDRIVE_UPDATE_FIXTURE_VERSION="$("$output" --version)" \
-    cargo test --locked --manifest-path Core/Cargo.toml stages_and_restores_the_packaged_update -- --ignored
+    cargo test --release --locked --manifest-path Core/Cargo.toml stages_and_restores_the_packaged_update -- --ignored
 (cd "$MYDRIVE_BUILD_DIR" && sha256sum myDrive-Linux-x86_64.AppImage > myDrive-Linux-x86_64.AppImage.sha256)
