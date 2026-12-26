@@ -1,15 +1,8 @@
 // Run on macOS only:
-// swiftc -swift-version 5 App/Sources/CoreBridge.swift Tests/CoreBridgeSmoke.swift -o /tmp/mydrive-bridge-test
+// swiftc -swift-version 5 App/Sources/Support.swift App/Sources/Models.swift App/Sources/CoreBridge.swift Tests/CoreBridgeSmoke.swift -o /tmp/mydrive-bridge-test
 // /tmp/mydrive-bridge-test
 import Foundation
 
-typealias JSON = [String: Any]
-extension Dictionary where Key == String, Value == Any {
-    func bool(_ key: String) -> Bool { self[key] as? Bool ?? false }
-    func str(_ key: String) -> String { self[key] as? String ?? "" }
-}
-struct Bookmark { init(from: JSON) {}; var dict: JSON { [:] } }
-struct Credentials { var dict: JSON { [:] } }
 
 @main struct CoreBridgeSmoke {
     static func main() async throws {
