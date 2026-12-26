@@ -1,10 +1,13 @@
-"""Run with a core binary and optionally --failover. Uses disposable Iroh peers."""
+"""Run with a core binary and optionally --failover and --recovery. Uses disposable Iroh peers."""
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+
+if not __debug__:
+    raise RuntimeError("Iroh checks require Python assertions. Disable -O and PYTHONOPTIMIZE.")
 
 
 class Device:
@@ -43,6 +46,32 @@ class Device:
                     return item
             time.sleep(0.4)
         raise TimeoutError(f"{self.name} did not reach {status}")
+
+
+def check_damaged_record(device, transfer, healthy=None):
+    # The device is stopped. Leave any stored payload in place while its record
+    # is unreadable, then restore the exact bytes before resuming delivery.
+    record = device.profile / transfer.replace("-", "") / "record"
+    original = record.read_bytes()
+    payload = record.with_name("0")
+    contents = payload.read_bytes() if payload.exists() else None
+    record.write_bytes(b"{")
+    device.start()
+    try:
+        snapshot = device.call("poll")
+        assert snapshot["status"]["iroh_id"] == device.id
+        assert snapshot["recovery_count"] == 1
+        assert snapshot["holding"] == 0
+        jobs = {item["transfer_id"]: item["status"] for item in snapshot["transfers"]}
+        assert transfer not in jobs
+        if healthy:
+            assert jobs[healthy[0]] == healthy[1]
+    finally:
+        device.stop()
+    assert record.read_bytes() == b"{"
+    if contents is not None:
+        assert payload.read_bytes() == contents
+    record.write_bytes(original)
 
 
 def run(root):
@@ -89,6 +118,8 @@ def run(root):
         assert payload.is_file()
         a.stop()
         relay.stop()
+        if "--recovery" in sys.argv[2:]:
+            check_damaged_record(relay, transfer)
         relay.start()
         b.start()
         invitation = b.wait(transfer, "Invited")
@@ -110,6 +141,16 @@ def run(root):
             assert not (device.profile / transfer.replace("-", "") / "0").exists()
         assert existing.read_text() == "unrelated"
         assert len(list(b.downloads.iterdir())) == 2
+        if "--recovery" in sys.argv[2:]:
+            b.stop()
+            check_damaged_record(b, transfer, (cancelled, "Cancelled"))
+            check_damaged_record(b, cancelled, (transfer, "Completed"))
+            b.start()
+            assert b.call("poll")["recovery_count"] == 0
+            assert b.wait(cancelled, "Cancelled")["dismissed"]
+            b.wait(transfer, "Completed")
+            assert len(list(b.downloads.iterdir())) == 2
+            print("Stored, completed and cancelled records recovered without replay")
         print("Offline handoff, restart, approval, delivery receipt and cleanup passed")
     finally:
         for device in devices:
