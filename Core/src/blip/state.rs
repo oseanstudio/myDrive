@@ -466,7 +466,12 @@ impl Snapshot {
     }
 
     pub(super) fn poll(self) -> Value {
-        json!({"ok": true, "status": self.status, "devices": self.devices, "people": self.people, "transfers": self.transfers})
+        let mut reply = json!({"ok": true});
+        reply["status"] = self.status;
+        reply["devices"] = Value::Array(self.devices);
+        reply["people"] = Value::Array(self.people);
+        reply["transfers"] = Value::Array(self.transfers);
+        reply
     }
 }
 
@@ -494,6 +499,29 @@ fn transfer_failure(transfer: &Proto<'_>) -> (Option<String>, Option<u64>) {
         }
     }
     (text, code)
+}
+
+#[cfg(test)]
+#[test]
+fn poll_preserves_native_reply_shape_and_line_boundaries() {
+    let snapshot = Snapshot {
+        status: json!({"authenticated":true}),
+        devices: vec![json!({"name":"Test"})],
+        people: vec![],
+        transfers: vec![json!({"item_names":["a\nb.txt"]})],
+        app_id_missing: false,
+        registration_failed: false,
+    };
+    let mut out = std::io::BufWriter::new(Vec::new());
+    super::emit(&mut out, &snapshot.poll()).unwrap();
+    let line = std::str::from_utf8(out.get_ref()).unwrap();
+    assert!(line.ends_with('\n'));
+    assert_eq!(line.lines().count(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(line).unwrap(),
+        json!({"ok":true,"status":{"authenticated":true},"devices":[{"name":"Test"}],
+               "people":[],"transfers":[{"item_names":["a\nb.txt"]}]})
+    );
 }
 
 #[cfg(test)]

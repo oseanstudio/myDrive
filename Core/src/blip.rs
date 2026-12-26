@@ -939,7 +939,9 @@ fn command(args: &Arguments) -> Result<Value> {
             check_plain_directory(&session.profile)?;
             let library = host::library(&local)?;
             // Go has its own native logger. Keep its output off the machine-readable channel.
-            let (mut pipe, _quiet) = HostOutput::quiet()?;
+            let (pipe, _quiet) = HostOutput::quiet()?;
+            // emit flushes at each JSON line boundary, including asynchronous events.
+            let mut pipe = io::BufWriter::with_capacity(64 * 1024, pipe);
             session.serve(&library, &mut pipe)?;
             return Ok(json!({"ok": true}));
         }
