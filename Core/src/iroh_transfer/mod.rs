@@ -161,6 +161,7 @@ struct Settings {
 struct State {
     settings: Settings,
     jobs: HashMap<String, Job>,
+    blocked: HashSet<String>,
     active: HashSet<String>,
     dispatcher_started: bool,
     seen: HashMap<String, Instant>,
@@ -212,16 +213,28 @@ impl Node {
             Settings::default()
         };
         let mut jobs = HashMap::new();
+        let mut blocked = HashSet::new();
         for item in fs::read_dir(&root)? {
             let item = item?;
             let id = item.file_name().to_string_lossy().to_string();
-            if id.len() != 32 || !item.file_type()?.is_dir() || !item.path().join("record").exists()
-            {
+            if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
                 continue;
             }
-            let mut job: Job = serde_json::from_slice(&fs::read(item.path().join("record"))?)?;
-            storage::validate(&job.offer.manifest)?;
-            ensure!(job.offer.manifest.id == id);
+            // Keep damaged records and staged files intact. An unknown delivery or
+            // cancellation state must never turn into a fresh invitation.
+            let load = || -> Result<Job> {
+                ensure!(item.file_type()?.is_dir());
+                let path = item.path().join("record");
+                ensure!(fs::symlink_metadata(&path)?.is_file());
+                let job: Job = serde_json::from_slice(&fs::read(path)?)?;
+                storage::validate(&job.offer.manifest)?;
+                ensure!(job.offer.manifest.id == id);
+                Ok(job)
+            };
+            let Ok(mut job) = load() else {
+                blocked.insert(id.to_ascii_lowercase());
+                continue;
+            };
             if job.status == "Active" {
                 job.change(if job.role == Role::Relay && job.via.is_some() {
                     "Stored"
@@ -244,6 +257,7 @@ impl Node {
         let state = State {
             settings,
             jobs,
+            blocked,
             active: HashSet::new(),
             dispatcher_started: false,
             seen: HashMap::new(),
@@ -351,7 +365,8 @@ impl Node {
                     },
                     "devices":devices,"people":[],"transfers":transfers,
                     "relays":s.settings.relays,"host":s.settings.host,"username":s.settings.username,
-                    "holding":s.jobs.values().filter(|j|j.role==Role::Relay && !j.done()).count()
+                    "holding":s.jobs.values().filter(|j|j.role==Role::Relay && !j.done()).count(),
+                    "recovery_count":s.blocked.len()
                 }))
             }
             "pair" | "forget" | "relay" | "host" => {

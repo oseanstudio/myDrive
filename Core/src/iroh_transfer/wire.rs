@@ -194,6 +194,7 @@ impl Node {
             Request::Withdraw(id) => {
                 // Only the authenticated original sender can withdraw its own offer.
                 let mut s = self.state.lock().await;
+                ensure!(!s.blocked.contains(&id), "Transfer needs recovery");
                 if let Some(job) = s.jobs.get_mut(&id) {
                     ensure!(job.offer.manifest.from == remote && job.role == Role::Receive);
                     if job.status == "Publishing" {
@@ -220,6 +221,7 @@ impl Node {
                     .map_err(|_| anyhow!("Invalid sender"))?;
                 let mut s = self.state.lock().await;
                 let direct = m.to == self.me;
+                ensure!(!s.blocked.contains(&id), "Transfer needs recovery");
                 ensure!(
                     self.incoming_allowed(&s.settings, m, &remote),
                     "Unpaired transfer route"

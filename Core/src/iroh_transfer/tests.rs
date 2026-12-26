@@ -1,5 +1,37 @@
 use super::*;
 
+#[tokio::test]
+async fn damaged_history_does_not_block_unrelated_jobs_or_reset_identity() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("profile");
+    let out = tmp.path().join("out");
+    let (node, lock) = Node::open(root.clone(), out.clone()).await?;
+    let other = SecretKey::from_bytes(&[8; 32]).public();
+    let src = tmp.path().join("file");
+    fs::write(&src, "original")?;
+    node.command(json!({"action":"pair","id":other.to_string(),"name":"Test"})).await?;
+    node.command(json!({"action":"send","peer":peer(other),"paths":[src]})).await?;
+    let identity = node.me.clone();
+    node.close().await;
+    drop((node,lock));
+    let bad = root.join("a".repeat(32));
+    fs::create_dir(&bad)?;
+    fs::write(bad.join("record"), b"{")?;
+    fs::write(bad.join("0"), b"do not remove")?;
+    let (node,lock) = Node::open(root.clone(),out.clone()).await?;
+    assert_eq!(identity,node.me);
+    let snapshot=node.command(json!({"action":"poll"})).await?;
+    assert_eq!(snapshot["transfers"].as_array().unwrap().len(),1);
+    assert_eq!(snapshot["recovery_count"],1);
+    assert_eq!(fs::read(bad.join("0"))?, b"do not remove");
+    assert_eq!(fs::read(bad.join("record"))?,b"{");
+    node.close().await;
+    drop((node,lock));
+    fs::write(root.join("peers"),b"{")?;
+    assert!(Node::open(root,out).await.is_err());
+    Ok(())
+}
+
 fn entry(name: &str, dir: bool) -> Entry {
     Entry {
         name: name.into(),
