@@ -767,7 +767,7 @@ struct BlipQueuedSend: Codable, Identifiable {
             }
             guard let claims else { throw BlipReceiverError.message("Receive history is unavailable. Automatic actions are disabled.") }
             if session != identity {
-                for transfer in transfers where transfer.confirmed { try claims.claim(identity+":skip:"+transfer.id) }
+                try claims.skipHistory(transfers, owner: identity)
                 session = identity
             }
             let nativeHost = backgroundEnabled && backgroundProcess?.isRunning == true

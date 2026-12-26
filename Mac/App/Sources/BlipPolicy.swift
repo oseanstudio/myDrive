@@ -253,7 +253,17 @@ final class BlipClaims {
         self.file = file
         values = FileManager.default.fileExists(atPath: file.path) ? try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: file)) : []
     }
-    private func key(_ value: String) -> String { CryptoKit.SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() }
+    private static let hex = Array("0123456789abcdef".utf8)
+    private func key(_ value: String) -> String {
+        let digest = CryptoKit.SHA256.hash(data: Data(value.utf8))
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(64)
+        for byte in digest {
+            bytes.append(Self.hex[Int(byte >> 4)])
+            bytes.append(Self.hex[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
     func contains(_ value: String) -> Bool { values.contains(key(value)) }
 
     // A completed shortcut can be reported again with a different saved path.
@@ -282,11 +292,23 @@ final class BlipClaims {
               !handledLink(transfer, owner: owner) else { return false }
         return !transfer.confirmed || transfer.link_only != true || !contains(owner + ":skip:" + transfer.id)
     }
+    func skipHistory(_ transfers: [BlipTransfer], owner: String) throws {
+        let prefix = owner + ":skip:"
+        _ = try insert(transfers.lazy.filter(\.confirmed).map { prefix + $0.id })
+    }
+
     @discardableResult func claim(_ value: String) throws -> Bool {
-        let hash = key(value); guard values.insert(hash).inserted else { return false }
-        do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(values).write(to: file, options: .atomic); return true
-        } catch { values.remove(hash); throw error }
+        try insert([value])
+    }
+
+    // Commit a session's baseline together. A failed save must leave every new claim retryable.
+    private func insert<S: Sequence>(_ entries: S) throws -> Bool where S.Element == String {
+        var next = values
+        for value in entries { next.insert(key(value)) }
+        guard next.count != values.count else { return false }
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(next).write(to: file, options: .atomic)
+        values = next
+        return true
     }
 }

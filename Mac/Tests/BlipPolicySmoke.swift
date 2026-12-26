@@ -71,6 +71,8 @@ import Foundation
         let ledger=root.appendingPathComponent("claims.json"), claims=try BlipClaims(ledger)
         let first = try claims.claim("fixture-claim"), repeated = try BlipClaims(ledger).claim("fixture-claim")
         precondition(first && !repeated)
+        let storedKeys = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: ledger))
+        precondition(storedKeys == ["8ac6e4bb9b54d3fe7cb1823694feeb21852a7c258e702df107f264ccf62a1ffd"])
         var revoked = BlipTransfer(transfer_id: UUID().uuidString, peer: peer, direction: "Incoming", status: "Cancelled", completed: false, has_error: true, link_files: [], link_only: true)
         revoked.error_code = 402
         precondition(revoked.revokedInvitation && !revoked.failedIncoming && !claims.shouldNotify(revoked, owner: account))
@@ -99,6 +101,29 @@ import Foundation
         complete.dismissed = false
         try restarted.claim(account + ":skip:" + complete.id)
         precondition(!restarted.shouldNotify(complete, owner: account))
+        let historyFile = root.appendingPathComponent("history.json")
+        let history = try BlipClaims(historyFile)
+        let older = delivery("Old-A"), recent = delivery("New-B")
+        let historyRows = [older, incoming, failed, recent, older]
+        // Block the write to exercise retry without altering permissions or the real profile.
+        try FileManager.default.createDirectory(at: historyFile, withIntermediateDirectories: false)
+        do {
+            try history.skipHistory(historyRows, owner: peer)
+            preconditionFailure("Expected a failed save")
+        } catch {
+            precondition(history.shouldNotify(older, owner: peer) && history.shouldNotify(recent, owner: peer))
+        }
+        try FileManager.default.removeItem(at: historyFile)
+        try history.claim("unrelated")
+        try history.skipHistory(historyRows, owner: peer)
+        let loaded = try BlipClaims(historyFile)
+        precondition(loaded.contains("unrelated") && loaded.contains(peer + ":skip:Old-A"))
+        precondition(!loaded.shouldNotify(older, owner: peer) && !loaded.shouldNotify(recent, owner: peer))
+        precondition(loaded.shouldNotify(older, owner: device))
+        precondition(!loaded.contains(peer + ":skip:" + incoming.id) && !loaded.contains(peer + ":skip:" + failed.id))
+        try FileManager.default.removeItem(at: historyFile)
+        try loaded.skipHistory(historyRows, owner: peer)
+        precondition(!FileManager.default.fileExists(atPath: historyFile.path), "No write for unchanged history")
         let saved = try String(contentsOf:ledger,encoding:.utf8); precondition(!saved.contains("fixture-claim"))
         print("Blip trust, parser and persisted-claim checks passed")
     }
