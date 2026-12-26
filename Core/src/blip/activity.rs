@@ -100,7 +100,7 @@ impl Journal {
         let directory = self.file.parent().ok_or("activity_unavailable")?;
         let mut staged =
             tempfile::NamedTempFile::new_in(directory).map_err(|_| "activity_unavailable")?;
-        serde_json::to_writer(&mut staged, &self.entries).map_err(|_| "activity_unavailable")?;
+        crate::json_file::write(&mut staged, &self.entries).map_err(|_| "activity_unavailable")?;
         staged
             .as_file()
             .sync_all()

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::Write,
+    io::BufReader,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -300,8 +300,7 @@ fn discard_job(root: &Path, directory: &Path) -> Result<()> {
 pub(crate) fn put(path: &Path, value: &impl Serialize) -> Result<()> {
     let parent = path.parent().ok_or("Missing relay storage parent")?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
-    serde_json::to_writer(&mut tmp, value).map_err(|e| e.to_string())?;
-    tmp.flush().map_err(io)?;
+    crate::json_file::write(&mut tmp, value).map_err(io)?;
     tmp.as_file().sync_all().map_err(io)?;
     tmp.persist(path).map_err(|e| io(e.error))?;
     Ok(())
@@ -309,7 +308,7 @@ pub(crate) fn put(path: &Path, value: &impl Serialize) -> Result<()> {
 
 fn get<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T> {
     let file = fs::File::open(path).map_err(io)?;
-    serde_json::from_reader(file)
+    serde_json::from_reader(BufReader::new(file))
         .map_err(|_| "Saved relay state is unreadable. Its files have been kept.".into())
 }
 
