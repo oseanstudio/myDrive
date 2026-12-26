@@ -1,10 +1,19 @@
 name: Build macOS DMG
 on:
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: Apple Silicon runner
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
   workflow_call:
     inputs:
       version:
         type: string
+      mac_runner:
+        type: string
+        default: macos-15
 permissions:
   contents: read
 concurrency:
@@ -12,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 35
     env:
       MYDRIVE_VERSION: ${{ inputs.version }}
@@ -28,6 +37,7 @@ jobs:
           cache-dependency-path: Core/SmbHost/go.sum
       - name: Configure external build output
         run: |
+          test "$(uname -m)" = arm64
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/mydrive-rust" >> "$GITHUB_ENV"
           # Match the explicit native target used by Mac/build.sh so tests and packaging share dependencies.
           echo "CARGO_BUILD_TARGET=$(rustc -vV | awk '/^host:/ {print $2}')" >> "$GITHUB_ENV"

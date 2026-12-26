@@ -2,6 +2,12 @@ name: Publish desktop release
 
 on:
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: Apple Silicon runner
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
   push:
     branches: [main]
     paths:
@@ -41,6 +47,7 @@ jobs:
     uses: ./.github/workflows/macos-dmg.yml
     with:
       version: ${{ needs.version.outputs.app }}
+      mac_runner: ${{ inputs.mac_runner || 'macos-15' }}
   linux:
     needs: version
     uses: ./.github/workflows/linux-appimage.yml
