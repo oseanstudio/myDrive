@@ -79,7 +79,11 @@ def run(root):
         file.unlink()
         stored = a.wait(transfer, "Paused")
         assert stored["via"] == relay.peer
-        print(f"Relay confirmed storage in {time.monotonic() - started:.3f}s", flush=True)
+        elapsed = time.monotonic() - started
+        print(f"Relay confirmed storage in {elapsed:.3f}s", flush=True)
+        if "--budget" in sys.argv[2:]:
+            limit = float(sys.argv[sys.argv.index("--budget") + 1])
+            assert elapsed <= limit, f"Relay storage took {elapsed:.3f}s, budget {limit}s"
         assert relay.call("poll")["holding"] == 1
         payload = relay.profile / transfer.replace("-", "") / "0"
         assert payload.is_file()

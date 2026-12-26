@@ -1,0 +1,30 @@
+[
+  {
+    "id": "preserve-relay-order",
+    "start": "de70d24",
+    "task": "Fix the Linux Iroh devices dialog when three transfers are held by two trusted relays. Preserve their order and report the correct pending count.",
+    "suite": "linux",
+    "case": "test_iroh_relay_order_survives_poll_with_held_files"
+  },
+  {
+    "id": "retry-approved-invitation",
+    "start": "1788079",
+    "task": "Recover automatically from a transient Linux receive failure without accepting untrusted transfers or replaying completed links.",
+    "suite": "linux",
+    "case": "test_transient_accept_failure_only_retries_a_still_approved_invitation"
+  },
+  {
+    "id": "reused-link-path",
+    "start": "3598f3f^",
+    "task": "An older completed transfer points at a path reused by another link. Open each new approved file once, including partial batches.",
+    "suite": "linux",
+    "case": "test_reused_path_and_partial_delivery"
+  },
+  {
+    "id": "approval-latency",
+    "start": "de70d24",
+    "task": "Make direct approval responsive without shortening the periodic sweep. Preserve cancellation, consent and signed delivery.",
+    "suite": "iroh",
+    "budget_ms": 750
+  }
+]
