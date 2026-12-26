@@ -1163,13 +1163,17 @@ impl Api {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&default_label);
         let filtered = drop.filter(|selection| !selection.ignore.is_empty());
-        if let Some(selection) = filtered {
-            if created {
-                match fs::symlink_metadata(root.join(".stignore")) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    _ => return Err("This folder already has Syncthing exclusions. Put the selected items in a separate folder to share them.".into()),
-                }
-            } else if self.ignores(&id)? != selection.ignore {
+        let install_rules = created && (filtered.is_some() || data["skip_build"] == true);
+        let check_exclusions = || match fs::symlink_metadata(root.join(".stignore")) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Ok(_) if filtered.is_some() => Err("This folder already has Syncthing exclusions. Put the selected items in a separate folder to share them.".to_string()),
+            Ok(_) => Err("This folder already has Syncthing exclusions. Turn off skipping build folders to keep the existing rules.".to_string()),
+            Err(_) => Err("Cannot check existing Syncthing exclusions. Check folder access before sharing.".to_string()),
+        };
+        if install_rules {
+            check_exclusions()?;
+        } else if let Some(selection) = filtered {
+            if self.ignores(&id)? != selection.ignore {
                 return Err("This folder already has a different sync scope. Put the selected items in a separate folder to share them.".into());
             }
         } else if drop.is_some() && !created && self.ignores(&id)?.iter().any(|line| line == SELECTED_SHARE) {
@@ -1204,8 +1208,8 @@ impl Api {
             folder["id"] = json!(id);
             folder["label"] = json!(label);
             folder["path"] = json!(friendly_path(&root));
-            // Keep a selected-only share local and paused until the exclusions have been read back.
-            folder["devices"] = if filtered.is_some() {
+            // Keep a new share local and paused until any exclusions have been read back.
+            folder["devices"] = if install_rules {
                 json!(shared.iter().filter(|entry| entry["deviceID"] == local_id).collect::<Vec<_>>())
             } else {
                 json!(shared)
@@ -1222,45 +1226,23 @@ impl Api {
                 folder["versioning"] = json!({"type":"simple","params":{"keep":"20","cleanoutDays":"0"},"cleanupIntervalS":3600,"fsPath":"","fsType":"basic"});
             }
             self.call("POST", &["rest", "config", "folders"], &[], Some(&folder))?;
-            if let Some(selection) = filtered {
+            if install_rules {
+                let ignore = match filtered {
+                    Some(selection) => selection.ignore.clone(),
+                    None => [
+                        "// myDrive project defaults: skip generated build, SDK and cache directories",
+                        "/.tools", "/build", "/Core/target", "/node_modules", "**/bin", "**/obj", "/__pycache__",
+                    ].map(String::from).to_vec(),
+                };
+                check_exclusions().map_err(|e| format!("The new folder is paused and has not been offered. {e}"))?;
                 self.call("POST", &["rest", "db", "ignores"], &[("folder", &id)],
-                          Some(&json!({"ignore": selection.ignore})))
-                    .map_err(|error| format!("The selected share was left paused because its exclusions could not be saved. {error}"))?;
-                if self.ignores(&id)? != selection.ignore || self.folder(&id)?["paused"] != true {
+                          Some(&json!({"ignore": ignore})))
+                    .map_err(|error| format!("The new folder was left paused because its exclusions could not be saved. {error}"))?;
+                if self.ignores(&id)? != ignore || self.folder(&id)?["paused"] != true {
                     return Err("Syncthing did not confirm the selected scope. The share has not been offered.".into());
                 }
                 self.call("PATCH", &["rest", "config", "folders", &id], &[],
                           Some(&json!({"devices": shared})))?;
-            } else if data["skip_build"].as_bool().unwrap_or(false) {
-                let rules = [
-                    ".tools",
-                    "build",
-                    "Core/target",
-                    "node_modules",
-                    "**/bin",
-                    "**/obj",
-                    "__pycache__",
-                ]
-                .iter()
-                .map(|path| SelectionRule {
-                    path: (*path).to_string(),
-                    sync: false,
-                    is_dir: true,
-                })
-                .collect::<Vec<_>>();
-                // Intentional globs for bin/obj are not literal file selections.
-                let mut ignore = vec![
-                    "// myDrive project defaults: skip generated build, SDK and cache directories"
-                        .to_string(),
-                ];
-                for rule in rules {
-                    ignore.push(if rule.path.starts_with("**/") {
-                        rule.path
-                    } else {
-                        format!("/{}", rule.path)
-                    });
-                }
-                self.call("POST",&["rest","db","ignores"],&[("folder",&id)],Some(&json!({"ignore":ignore}))).map_err(|e|format!("The new folder was left paused because its exclusions could not be saved. {e}"))?;
             }
         } else {
             self.call(

@@ -61,6 +61,17 @@ try {
     $ready=$false;for($attempt=0;$attempt -lt 60;$attempt++){try{Test-Api GET 'system/ping'|Out-Null;$ready=$true;break}catch{Start-Sleep -Milliseconds 200}}
     Assert-That $ready 'isolated daemon started'
     $peer=Test-Api GET 'config/defaults/device';$peer.deviceID=$testPeerId;$peer.name='myDrive test peer';$peer.addresses=@('tcp://127.0.0.1:1');Test-Api POST 'config/devices' $peer|Out-Null
+    $protected=Join-Path $testRoot 'existing-rules'
+    New-Item -ItemType Directory -Path $protected|Out-Null
+    $rulesPath=Join-Path $protected '.stignore'
+    [IO.File]::WriteAllText($rulesPath,"/private.txt")
+    $before=(Test-Api GET 'config/folders').Count
+    foreach($action in @('share','share.preview')){
+        $reason=Core-Call $action @{local_path=$protected;device_id=$testPeerId;skip_build=$true} -ExpectError
+        Assert-That ($reason -match 'exclusions') "$action explains the existing exclusion conflict"
+        Assert-That ([IO.File]::ReadAllText($rulesPath) -ceq '/private.txt') "$action preserves existing .stignore"
+        Assert-That ((Test-Api GET 'config/folders').Count -eq $before) "$action creates no conflicting share"
+    }
     $source=Join-Path $testRoot 'source-project';New-Item -ItemType Directory -Force -Path $source,(Join-Path $source '.tools'),(Join-Path $source 'nested')|Out-Null
     Set-Content -LiteralPath (Join-Path $source 'README.txt') -Value 'keep this file'
     Set-Content -LiteralPath (Join-Path $source '.tools/cache.bin') -Value 'excluded generated cache'
@@ -101,7 +112,9 @@ try {
     Assert-That ([bool](Test-Api GET "config/folders/$folderId").paused) 'Pause works'
     Core-Call 'pause' @{folder_id=$folderId;paused=$false}|Out-Null
     Assert-That (!(Test-Api GET "config/folders/$folderId").paused) 'Resume works'
+    $savedRules=[IO.File]::ReadAllText((Join-Path $source '.stignore'))
     Core-Call 'share' @{local_path=$source;device_id=$testPeerId;skip_build=$true}|Out-Null
+    Assert-That ([IO.File]::ReadAllText((Join-Path $source '.stignore')) -ceq $savedRules) 'repeated Start preserves all custom exclusions'
     $folder=Test-Api GET "config/folders/$folderId"
     Assert-That (@($folder.devices|Where-Object deviceID -eq $testPeerId).Count -eq 1) 'repeated Start does not duplicate devices or reset rules'
     $snapshot=Core-Call 'snapshot'
