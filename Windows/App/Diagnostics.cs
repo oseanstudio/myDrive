@@ -12,6 +12,8 @@ public sealed partial class MainWindow
         object result;
         try
         {
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            var startupMs = (DateTime.UtcNow - process.StartTime.ToUniversalTime()).TotalMilliseconds;
             if (currentView != "transfers" || quickTabs["transfers"].IsChecked != true ||
                 navigation.SelectedItem != navigation.MenuItems[0])
                 throw new IOException("The app must open to Blip by default.");
@@ -27,9 +29,18 @@ public sealed partial class MainWindow
                     type="sendreceive",status=new{state="idle",pullErrors=1,localFiles=40}
                 }).ToArray()
             });
+            var layout = System.Diagnostics.Stopwatch.StartNew();
             SetMode(true);
+            root.UpdateLayout();
+            layout.Stop();
             await Task.Delay(400);
             root.UpdateLayout();
+            var cpu = process.TotalProcessorTime;
+            var idle = System.Diagnostics.Stopwatch.StartNew();
+            await Task.Delay(1000);
+            idle.Stop();
+            process.Refresh();
+            var idleCpu = (process.TotalProcessorTime - cpu).TotalMilliseconds;
             if (quickTabs.Keys.FirstOrDefault() != "transfers" ||
                 quickTabs["transfers"].Content?.ToString() != "Blip" ||
                 quickTabs["sync"].Content?.ToString() != "Syncthing" ||
@@ -66,7 +77,10 @@ public sealed partial class MainWindow
             tailDevices = [new("Fixture device", "100.64.0.1", true)];
             if (RenderTailDevices() is not { Header: "Tailnet devices", IsExpanded: false })
                 throw new IOException("Tailnet devices must start collapsed in SMB.");
-            result=new{ok=true,bottom_gap=gap,viewport_height=list.ActualHeight};
+            result=new{ok=true,bottom_gap=gap,viewport_height=list.ActualHeight,
+                startup_to_diagnostic_ms=startupMs, popup_layout_ms=layout.Elapsed.TotalMilliseconds,
+                idle_sample_ms=idle.Elapsed.TotalMilliseconds, idle_cpu_ms=idleCpu,
+                peak_working_set_bytes=process.PeakWorkingSet64};
         }
         catch(Exception error){result=new{ok=false,error=error.ToString()};}
         try{await File.WriteAllTextAsync(report,JsonSerializer.Serialize(result));}

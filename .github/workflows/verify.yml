@@ -1,0 +1,63 @@
+name: Verify transfers without publishing
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - 'Directory/**'
+      - 'Mobile/**'
+      - 'tests/iroh-*.py'
+      - '.github/workflows/verify.yml'
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../mydrive-tests
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node tests/source-safety.mjs .
+      - run: node --test Directory/test/worker.test.mjs
+      - run: python3 -B tests/linux-link-receipts.py
+      - run: cargo test --locked --manifest-path Core/Cargo.toml
+      - run: cargo test --locked --manifest-path Mobile/Iroh/Cargo.toml
+      - run: cargo build --locked --manifest-path Core/Cargo.toml
+      - run: python3 -B tests/iroh-approval.py "$CARGO_TARGET_DIR/debug/mydrive-core" --budget-ms 750
+      - run: python3 -B tests/iroh-handoff.py "$CARGO_TARGET_DIR/debug/mydrive-core" --failover --budget 9
+  receipts:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: dotnet run --project tests/BlipLinkChecks/BlipLinkChecks.csproj -- "$env:RUNNER_TEMP/link-checks"
+      - run: dotnet run --project tests/BlipTrustChecks/BlipTrustChecks.csproj
+  folder-safety:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test isolated folder sharing and existing exclusions
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'mydrive-rust'
+          cargo build --locked --manifest-path Core/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $core = Join-Path $env:CARGO_TARGET_DIR 'debug/mydrive-core.exe'
+          $env:MYDRIVE_RUN_SYNCTHING_TEST = '1'
+          $env:MYDRIVE_TEST_SYNCTHING_COPY = Join-Path $env:RUNNER_TEMP 'test-syncthing.exe'
+          node tests/syncthing-owner.mjs $core
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/syncthing-integration.ps1 -Syncthing $env:MYDRIVE_TEST_SYNCTHING_COPY -Core $core

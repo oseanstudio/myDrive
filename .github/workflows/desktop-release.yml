@@ -71,6 +71,8 @@ jobs:
         run: dotnet run --project tests/TrayClickChecks/TrayClickChecks.csproj
       - name: Test Blip device names and trust
         run: dotnet run --project tests/BlipTrustChecks/BlipTrustChecks.csproj
+      - name: Test account changes, link receipts and history replay
+        run: dotnet run --project tests/BlipLinkChecks/BlipLinkChecks.csproj -- "$env:RUNNER_TEMP/link-checks"
       - name: Test Blip polling without starting an extra helper
         shell: pwsh
         run: |
@@ -85,6 +87,7 @@ jobs:
         with:
           go-version-file: Core/SmbHost/go.mod
           cache-dependency-path: Core/SmbHost/go.sum
+      - uses: ./.github/actions/rust-cache
       - name: Build and test native Windows app
         shell: pwsh
         run: |
@@ -146,6 +149,7 @@ jobs:
           if (!$viewportProcess.WaitForExit(30000)) { $viewportProcess.Kill(); throw 'The Sync viewport check timed out.' }
           $viewport = Get-Content -LiteralPath $viewportReport -Raw | ConvertFrom-Json
           if (!$viewport.ok) { throw $viewport.error }
+          "Windows popup fixture: $($viewport | ConvertTo-Json -Compress)" >> $env:GITHUB_STEP_SUMMARY
           Write-Host "Sync viewport reaches the bottom of the popup (gap $($viewport.bottom_gap) DIP)."
           $core = Join-Path $directory 'mydrive-core.exe'
           $result = '{"action":"version"}' | & $core | ConvertFrom-Json

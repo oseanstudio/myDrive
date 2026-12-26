@@ -1,0 +1,20 @@
+name: Cache Rust dependencies
+description: Share compiled dependencies across runs of the same compiler, platform and lockfile
+runs:
+  using: composite
+  steps:
+    - id: toolchain
+      shell: bash
+      run: echo "version=$(rustc --version | cut -d' ' -f2,3 | tr -d ' (')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      id: cache
+      with:
+        key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Core/Cargo.lock', 'Core/Cargo.toml', 'Mobile/Iroh/Cargo.lock', 'Mobile/Iroh/Cargo.toml') }}
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ${{ runner.temp }}/mydrive-rust/release
+          ${{ runner.temp }}/mydrive-rust/aarch64-apple-darwin/release
+          !${{ runner.temp }}/mydrive-rust/**/incremental
+    - shell: bash
+      run: echo "Rust cache hit = ${{ steps.cache.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"

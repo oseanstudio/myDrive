@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -259,6 +259,10 @@ try {
     assert.equal(fresh.state, "installed");
     assert.equal(path.resolve(fresh.config_path), config);
     await access(fresh.binary_path);
+    if (process.env.MYDRIVE_TEST_SYNCTHING_COPY) {
+        await copyFile(fresh.binary_path, process.env.MYDRIVE_TEST_SYNCTHING_COPY,
+            (await import("node:fs")).constants.COPYFILE_EXCL);
+    }
     let connection = fresh.connection;
     const identity = (await api(connection, "system/status")).myID;
     const folder = await api(connection, "config/defaults/folder");
