@@ -32,6 +32,8 @@ jobs:
           sudo apt-get install -y build-essential desktop-file-utils gir1.2-gtk-4.0 libssl-dev python3-gi squashfs-tools xvfb xauth
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/mydrive-rust" >> "$GITHUB_ENV"
           echo "MYDRIVE_BUILD_DIR=$RUNNER_TEMP/mydrive-linux" >> "$GITHUB_ENV"
+      - name: Check link delivery and acceptance retries
+        run: python3 -B tests/linux-link-receipts.py
       - name: Build and exercise the AppImage
         run: bash Linux/build-appimage.sh
       - name: Upload AppImage artifact

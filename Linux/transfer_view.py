@@ -293,14 +293,6 @@ class TransferView:
             def receipt(operation, transfer_id, value=""):
                 return hashlib.sha256(f"{identity}:{operation}:{transfer_id}:{value}".encode()).hexdigest()
 
-            def claim(operation, transfer_id):
-                token = receipt(operation, transfer_id)
-                if token in receipts:
-                    return False
-                receipts.add(token)
-                save_settings("blip-receipts.json", sorted(receipts))
-                return True
-
             for transfer in incoming:
                 if not exact_peer(transfer.get("peer")) or transfer.get("dismissed"):
                     continue
@@ -326,8 +318,12 @@ class TransferView:
                 self.notice_states[transfer_id] = stamp
                 if auto_receive_ready and state == "Invited" and not transfer.get("has_error") and (
                     permission.get("files") or links and transfer.get("link_only")
-                ) and claim("accept", transfer_id):
+                ) and receipt("accept", transfer_id) not in receipts:
                     result = self.blip.request("accept", transfer["transfer_id"])
+                    # A transient error must leave the next fresh invitation eligible.
+                    if result.get("phase") in {"receiving_confirmed", "already_receiving"}:
+                        receipts.add(receipt("accept", transfer_id))
+                        save_settings("blip-receipts.json", sorted(receipts))
                     if result.get("phase") == "receiving_confirmed" and permission.get("clipboard"):
                         self.clipboard_pending.add((transfer_id, peer))
                 key = (transfer_id, peer)

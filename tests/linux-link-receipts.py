@@ -46,6 +46,22 @@ class LinkReceipts(unittest.TestCase):
         self.rows.append(row)
         return row
 
+    def test_transient_accept_failure_only_retries_a_still_approved_invitation(self):
+        self.status["native_auto_accept_disabled"] = True
+        row = self.receive()
+        row.update(status="Invited", completed=False)
+        accept = self.view.blip.request = Mock(side_effect=[
+            OSError("Disconnected"), {"phase": "receiving_confirmed"}])
+        with self.assertRaises(OSError):
+            self.poll()
+        self.view.app.preferences["blip_open"] = False
+        self.poll()
+        self.assertEqual(accept.call_count, 1)
+        self.view.app.preferences["blip_open"] = True
+        self.poll()
+        self.poll()
+        self.assertEqual(accept.call_count, 2)
+
     def test_reused_path_and_partial_delivery(self):
         self.receive("one.url", "two.url", "later.url")
         self.assertEqual(self.poll(), ["https://example.org/"])
