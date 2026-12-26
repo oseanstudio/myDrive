@@ -275,6 +275,7 @@ public sealed partial class MainWindow
             if (IrohMode)
             {
                 if (iroh.Holding > 0) page.Children.Add(QuickText($"Holding for delivery: {iroh.Holding}", 12));
+                if (iroh.RecoveryCount > 0) page.Children.Add(QuickText("Some Iroh records could not be read. Restore them from backup and restart myDrive.", 12));
                 if (blipFailure.Length > 0) page.Children.Add(QuickText(blipFailure, 12));
                 if (blipSnapshot?.Devices.Count == 0) page.Children.Add(QuickText("Open Iroh devices to pair another computer.", 12));
                 RenderBlipRecipients();

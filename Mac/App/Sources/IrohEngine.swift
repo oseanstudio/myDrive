@@ -56,6 +56,9 @@ struct IrohDevicesView: View {
                     NSPasteboard.general.setString(receiver.irohID, forType: .string)
                 }
             }
+            if receiver.irohRecovery > 0 {
+                Text("Some Iroh records could not be read. Restore them from backup and restart myDrive.").font(.caption).foregroundStyle(.orange)
+            }
             Text(receiver.irohID).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
             Text("Exchange and verify IDs on both devices.").font(.caption)
             TextField("Other device name", text: $name)

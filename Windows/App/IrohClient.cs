@@ -15,6 +15,7 @@ internal sealed class IrohClient
     internal string Id { get; private set; } = "";
     internal bool Hosting { get; private set; }
     internal int Holding { get; private set; }
+    internal int RecoveryCount { get; private set; }
     internal string[] Relays { get; private set; } = [];
 
     private void Close()
@@ -75,6 +76,7 @@ internal sealed class IrohClient
         Hosting = data.GetProperty("host").GetBoolean();
         Username = data.GetProperty("username").GetString() ?? "";
         Holding = data.GetProperty("holding").GetInt32();
+        RecoveryCount = data.TryGetProperty("recovery_count", out var count) ? count.GetInt32() : 0;
         Relays = data.GetProperty("relays").Deserialize<string[]>() ?? [];
         return new(data.GetProperty("status").Deserialize<BlipStatus>()!,
             data.GetProperty("devices").Deserialize<List<BlipDevice>>()!,

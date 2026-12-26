@@ -45,6 +45,7 @@ struct BlipQueuedSend: Codable, Identifiable {
 @MainActor final class BlipReceiver: ObservableObject {
     @Published private(set) var iroh = UserDefaults.standard.bool(forKey: "UseIroh")
     @Published private(set) var irohID = ""
+    @Published private(set) var irohRecovery = 0
     @Published private(set) var irohUsername = ""
     @Published private(set) var irohHost = false
     @Published private(set) var irohRelays: [String] = []
@@ -674,6 +675,8 @@ struct BlipQueuedSend: Codable, Identifiable {
                 if irohUsername != username { irohUsername = username }
                 let id = status.str("iroh_id")
                 if irohID != id { irohID = id }
+                let recovery = value["recovery_count"] as? Int ?? 0
+                if irohRecovery != recovery { irohRecovery = recovery }
                 if irohHost != value.bool("host") { irohHost = value.bool("host") }
                 let ids = value["relays"] as? [String] ?? []
                 if ids != irohRelays { irohRelays = ids }

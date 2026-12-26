@@ -30,6 +30,7 @@ private struct IrohResponse: Decodable {
     let transfers: [IrohTransfer]?
     let relays: [String]?
     let host: Bool?
+    let recovery_count: Int?
     let handle, username: String?
 }
 
@@ -106,6 +107,9 @@ struct IrohView: View {
     var body: some View {
         List {
             if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
+            if (snapshot?.recovery_count ?? 0) > 0 {
+                Text("Some Iroh records could not be read. Restore them from backup and restart myDrive.").foregroundStyle(.orange)
+            }
             Section {
                 DisclosureGroup("Iroh usernames") {
                     TextField("@username", text: $handle)

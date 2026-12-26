@@ -34,7 +34,14 @@ class LinkReceipts(unittest.TestCase):
         self.poll()
 
     def work(self, lane, title, operation, callback, **kwargs):
-        self.urls = operation()[1]
+        self.snapshot, self.urls, *_ = operation()
+
+    def test_iroh_relay_order_survives_poll_with_held_files(self):
+        self.view.blip.monitor = lambda _: dict(status=self.status, transfers=[], holding=3,
+                                               relays=[self.peer, "backup"])
+        self.poll()
+        self.assertEqual(self.snapshot["relays"], [self.peer, "backup"])
+        self.assertEqual(self.view.relay_waiting, 3)
 
     def poll(self):
         self.view.refresh(quiet=False)

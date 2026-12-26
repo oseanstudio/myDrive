@@ -177,6 +177,10 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
                     }
                     Text("Keep myDrive active while transferring.", style = MaterialTheme.typography.bodySmall)
                     if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
+                    if (snapshot.optInt("recovery_count") > 0) {
+                        Text("Some Iroh records could not be read. Restore them from backup and restart myDrive.",
+                            color = MaterialTheme.colorScheme.error)
+                    }
                     TextButton(onClick = { showUsernames = !showUsernames }) { Text("Iroh usernames") }
                     TextButton(onClick = { setup = !setup }) { Text(if (setup) "Hide device IDs" else "Pair by device ID") }
                 }

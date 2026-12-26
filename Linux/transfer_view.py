@@ -283,7 +283,9 @@ class TransferView:
                 self.relay_waiting = command.get("waiting", 0)
                 self.relay_queued = command.get("queued", [])
                 relay = command.get("command") or {}
-            snapshot["relays"] = self.relay_waiting
+            # Iroh's ordered relay IDs are used by the device settings dialog.
+            if not snapshot["status"].get("iroh_id"):
+                snapshot["relays"] = self.relay_waiting
             snapshot["queued"] = self.relay_queued
             if relay.get("action") == "send":
                 self.blip.send(relay["peer"], relay["paths"], relay["id"])
@@ -496,6 +498,8 @@ class TransferView:
         host = Gtk.CheckButton(label="Store offline transfers for paired devices", active=snapshot["host"])
         group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         choices = []
+        if snapshot.get("recovery_count", 0):
+            group.append(Gtk.Label(label="Some Iroh records could not be read. Restore them from backup and restart myDrive.", wrap=True, max_width_chars=40))
         for device in snapshot["devices"]:
             peer = device["peer"]
             rank = snapshot["relays"].index(peer) + 1 if peer in snapshot["relays"] else 0
