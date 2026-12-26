@@ -575,20 +575,32 @@ struct BlipSenderPermissionsView: View {
         let device = unnamed ? "Unnamed " + String(peer.peer.suffix(6)) : raw
         let person = receiver.personName(peer) ?? ""
         let name = person.isEmpty || person == device ? device : person + " \u{00b7} " + device
-        let count = [receiver.isTrusted(peer, for: \.files), receiver.isTrusted(peer, for: \.peers),
-                     receiver.isTrusted(peer, for: \.clipboard)].filter { $0 }.count
+        let detail = [name, receiver.deviceAvailability(peer), String(peer.peer.suffix(6))].joined(separator: " ")
         return HStack(spacing: 6) {
-            Text(name).lineLimit(1).truncationMode(.middle)
-                .help(name + " " + receiver.deviceAvailability(peer) + " " + String(peer.peer.suffix(6)))
+            Text(name).lineLimit(1).truncationMode(.middle).help(Text(detail))
             Spacer(minLength: 2)
-            Button { receiver.rename(peer) } label: { Image(systemName: "pencil") }
-                .buttonStyle(.borderless).accessibilityLabel("Rename " + name)
-            Menu(count == 0 ? "Ask" : "\(count) on") {
-                permission("Receive files", for: peer, rule: \.files)
-                permission("Open links", for: peer, rule: \.peers)
-                permission("Copy to clipboard", for: peer, rule: \.clipboard)
-            }.fixedSize().accessibilityLabel("Permissions for " + name)
+            Button(action: { _ = receiver.rename(peer) }) {
+                Image(systemName: "pencil")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text("Rename " + name))
+            permissionMenu(peer, name: name)
         }
+    }
+
+    private func permissionMenu(_ peer: BlipPeer, name: String) -> some View {
+        let rules: [KeyPath<BlipPolicy, Set<String>>] = [\.files, \.peers, \.clipboard]
+        let count = rules.filter { receiver.isTrusted(peer, for: $0) }.count
+        let title: String = count == 0 ? "Ask" : "\(count) on"
+        return Menu {
+            permission("Receive files", for: peer, rule: \.files)
+            permission("Open links", for: peer, rule: \.peers)
+            permission("Copy to clipboard", for: peer, rule: \.clipboard)
+        } label: {
+            Text(title)
+        }
+        .fixedSize()
+        .accessibilityLabel(Text("Permissions for " + name))
     }
 
     private func permission(_ label: String, for peer: BlipPeer, rule: WritableKeyPath<BlipPolicy, Set<String>>) -> some View {
