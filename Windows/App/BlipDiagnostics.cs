@@ -17,11 +17,16 @@ public sealed partial class MainWindow
         var second = new BlipDevice { Peer = contactAccount + ":" + Guid.NewGuid(), Kind = "Desktop", UserName = "Fixture contact", Online = false };
         var person = new BlipDevice { Peer = contactAccount + ":", UserName = "Fixture contact",
             Contact = "person@example.test", Online = true, Recent = true };
-        blipSnapshot = new(new() { UserId = owner, DeviceId = Guid.NewGuid().ToString(), Authenticated = true },
+        var fixture = new BlipSnapshot(new() { UserId = owner, DeviceId = Guid.NewGuid().ToString(), Authenticated = true },
             [own, own, first, second], [], [person]);
+        blipSession.Snapshot = fixture;
         blipFixtureRunning = true;
-        currentView = "transfers";
-        Render();
+        NavigateQuick("iroh");
+        if (ReferenceEquals(blipSnapshot, fixture))
+            throw new IOException("The Iroh tab exposed the Blip contact list.");
+        NavigateQuick("transfers");
+        if (!ReferenceEquals(blipSnapshot, fixture))
+            throw new IOException("Switching tabs lost the Blip contact list.");
         var invite = new BlipTransfer { Id = Guid.NewGuid().ToString(), Peer = first.Peer,
             Direction = "Incoming", Status = "Invited" };
         if (BlipTransferRow(invite) is not Grid receiveRow ||
