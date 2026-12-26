@@ -291,6 +291,8 @@ impl Session {
         #[cfg(windows)]
         let mut next_invite = (!self.desktop && self.profile.ends_with("standby"))
             .then(Instant::now);
+        #[cfg(windows)]
+        let mut watched = HashSet::new();
         loop {
             let message = if self.desktop && host.is_some() {
                 control
@@ -325,7 +327,7 @@ impl Session {
             if next_invite.is_some_and(|at| Instant::now() >= at) {
                 // Errors fall back to the normal tray tick and its error reporting.
                 if host.is_some() {
-                    let _ = standby::check_invites(self);
+                    let _ = standby::check_invites(self, &mut watched);
                 }
                 next_invite = Some(Instant::now() + Duration::from_millis(120));
             }

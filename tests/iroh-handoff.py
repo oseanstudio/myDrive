@@ -74,10 +74,12 @@ def run(root):
             end.call("relay", id=relay.id, enabled=True)
         relay.call("host", enabled=True)
         b.stop()
+        started = time.monotonic()
         transfer = a.call("send", peer=b.peer, paths=[str(file)])["transfer_id"]
         file.unlink()
         stored = a.wait(transfer, "Paused")
         assert stored["via"] == relay.peer
+        print(f"Relay confirmed storage in {time.monotonic() - started:.3f}s", flush=True)
         assert relay.call("poll")["holding"] == 1
         payload = relay.profile / transfer.replace("-", "") / "0"
         assert payload.is_file()

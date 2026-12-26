@@ -179,12 +179,32 @@ fn save(path: &Path, job: &Job) -> Result<()> {
     relay::put(path, job).map_err(|_| "profile_unavailable")
 }
 
-// The tray still owns lifecycle and the normal queue tick. On Windows the
-// resident standby can react to a pending invitation between tray refreshes.
+// A phone upload can finish between two tray polls. Wake the queue once at
+// that transition, without treating completed history as a new invitation.
+#[cfg(any(windows, test))]
+fn queue_changed(transfers: &[Value], watched: &mut std::collections::HashSet<String>) -> bool {
+    let mut next = std::collections::HashSet::new();
+    let mut wake = false;
+    for t in transfers {
+        if !super::eligible(t) {
+            continue;
+        }
+        let Some(id) = t["transfer_id"].as_str() else { continue };
+        if super::waiting(t) || matches!(t["status"].as_str(), Some("Pending" | "Active")) {
+            next.insert(id.to_owned());
+            wake |= super::waiting(t);
+        } else if complete(t) && watched.contains(id) {
+            wake = true;
+        }
+    }
+    *watched = next;
+    wake
+}
+
 #[cfg(windows)]
-pub(super) fn check_invites(session: &Session) -> Result<()> {
+pub(super) fn check_invites(session: &Session, watched: &mut std::collections::HashSet<String>) -> Result<()> {
     let snapshot = session.snapshot()?;
-    if !snapshot.transfers.iter().any(super::waiting) {
+    if !queue_changed(&snapshot.transfers, watched) {
         return Ok(());
     }
     let local = state::local()?;
@@ -472,6 +492,23 @@ mod tests {
         assert!(!route.valid(&route.receiver, &route.primary));
         route.destination = peer(&other);
         assert!(!route.valid(&route.receiver, &route.primary));
+    }
+
+    #[test]
+    fn phone_completion_wakes_forwarding_once_and_history_never_does() {
+        let mut watched = std::collections::HashSet::new();
+        let event = |status: &str| json!({"direction":"Incoming","transfer_id":"id",
+            "dismissed":false,"has_error":false,"completed":status=="Completed","status":status});
+        let mut poll = |status: &str| queue_changed(&[event(status)], &mut watched);
+        assert!(!poll("Completed"));
+        assert!(poll("Invited"));
+        assert!(!poll("Pending"));
+        assert!(!poll("Active"));
+        assert!(poll("Completed"));
+        assert!(!poll("Completed"));
+        assert!(poll("Invited"));
+        assert!(!poll("Cancelled"));
+        assert!(!poll("Completed"));
     }
 
     #[test]

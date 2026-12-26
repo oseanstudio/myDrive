@@ -43,6 +43,45 @@ fn receipt(offer: &Offer) -> Vec<u8> {
     bytes.extend(offer.signature.to_bytes());
     bytes
 }
+
+// Race only transport connections. Never send a manifest or file to a runner-up.
+// Once a route works, give higher-priority connections a short chance to finish.
+async fn preferred<T: Send + 'static>(
+    mut attempts: tokio::task::JoinSet<(usize, Option<T>)>,
+    grace: Duration,
+) -> Option<(usize, T)> {
+    let mut best = None;
+    let mut deadline = None;
+    let mut pending: HashSet<_> = (0..attempts.len()).collect();
+    loop {
+        let result = match deadline {
+            None => attempts.join_next().await,
+            Some(limit) => match tokio::time::timeout_at(limit, attempts.join_next()).await {
+                Ok(result) => result,
+                Err(_) => break,
+            },
+        };
+        let Some(result) = result else { break };
+        let Ok((rank, connection)) = result else {
+            continue;
+        };
+        pending.remove(&rank);
+        if let Some(connection) = connection {
+            if best.as_ref().is_none_or(|(current, _)| rank < *current) {
+                best = Some((rank, connection));
+                deadline.get_or_insert_with(|| tokio::time::Instant::now() + grace);
+            }
+        }
+        if best
+            .as_ref()
+            .is_some_and(|(rank, _)| pending.iter().all(|i| i > rank))
+        {
+            break;
+        }
+    }
+    best
+}
+
 impl Node {
     pub(crate) fn start(&self) {
         let n = self.clone();
@@ -123,7 +162,11 @@ impl Node {
             let mut s = node.state.lock().await;
             if let Some(j) = s.jobs.get_mut(&id) {
                 if j.status == "Active" {
-                    j.change(if j.role == Role::Relay { "Stored" } else { "Pending" });
+                    j.change(if j.role == Role::Relay {
+                        "Stored"
+                    } else {
+                        "Pending"
+                    });
                 }
             }
             s.active.remove(&id);
@@ -327,6 +370,38 @@ impl Node {
         self.clean(j);
         Ok(Reply::Delivered(sig))
     }
+    async fn next_route(
+        &self,
+        targets: &mut Vec<String>,
+        race: bool,
+    ) -> Option<(String, Connection)> {
+        while !targets.is_empty() {
+            if !race || targets.len() == 1 {
+                let target = targets.remove(0);
+                if let Ok(c) = self.connect(&target).await {
+                    return Some((target, c));
+                }
+                continue;
+            }
+            // A warm direct connection usually wins before we even dial a relay.
+            let count = targets.len().min(3);
+            let mut attempts = tokio::task::JoinSet::new();
+            for (rank, target) in targets.iter().take(count).cloned().enumerate() {
+                let node = self.clone();
+                attempts.spawn(async move {
+                    if rank > 0 {
+                        sleep(Duration::from_millis(120 * rank as u64)).await;
+                    }
+                    (rank, node.connect(&target).await.ok())
+                });
+            }
+            if let Some((rank, c)) = preferred(attempts, Duration::from_millis(550)).await {
+                return Some((targets.remove(rank), c));
+            }
+            targets.drain(..count);
+        }
+        None
+    }
     async fn dispatch(&self, id: &str) -> Result<()> {
         let (job, mut targets) = {
             let s = self.state.lock().await;
@@ -350,10 +425,26 @@ impl Node {
             (j.clone(), targets)
         };
         let to = &job.offer.manifest.to;
-        for target in targets.drain(..) {
-            let Ok(c) = self.connect(&target).await else {
-                continue;
-            };
+        // A relay that already holds the payload gets first chance to return its receipt.
+        while let Some((target, c)) = self.next_route(&mut targets, job.via.is_none()).await {
+            // Pairing, cancellation or relay permissions can change while dialing.
+            {
+                let s = self.state.lock().await;
+                let current = &s.jobs[id];
+                ensure!(current.withdraw == job.withdraw && (!current.done() || job.withdraw));
+                ensure!(s.settings.peers.contains_key(to));
+                if &target != to {
+                    ensure!(
+                        s.settings.peers.contains_key(&target)
+                            && s.settings.relays.contains(&target)
+                    );
+                }
+                if job.role == Role::Relay {
+                    ensure!(
+                        s.settings.host && s.settings.peers.contains_key(&job.offer.manifest.from)
+                    );
+                }
+            }
             let Ok((mut tx, mut rx)) = c.open_bi().await else {
                 continue;
             };
@@ -474,5 +565,36 @@ impl Node {
             return Ok(());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn connections_favor_the_first_reachable_route_with_a_bounded_wait() {
+        let mut attempts = tokio::task::JoinSet::new();
+        attempts.spawn(async { (0, None) });
+        attempts.spawn(async {
+            tokio::task::yield_now().await;
+            (1, Some("primary"))
+        });
+        attempts.spawn(async { (2, Some("backup")) });
+        assert_eq!(
+            preferred(attempts, Duration::from_secs(1)).await,
+            Some((1, "primary"))
+        );
+
+        let mut attempts = tokio::task::JoinSet::new();
+        attempts.spawn(std::future::pending());
+        attempts.spawn(std::future::pending());
+        attempts.spawn(async { (2, Some("backup")) });
+        let route = timeout(
+            Duration::from_secs(1),
+            preferred(attempts, Duration::from_millis(10)),
+        )
+        .await;
+        assert_eq!(route.unwrap(), Some((2, "backup")));
     }
 }
