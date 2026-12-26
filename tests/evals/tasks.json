@@ -4,6 +4,7 @@
     "start": "de70d24",
     "task": "Fix the Linux Iroh devices dialog when three transfers are held by two trusted relays. Preserve their order and report the correct pending count.",
     "suite": "linux",
+    "failure": "AssertionError: 3 != ['",
     "case": "test_iroh_relay_order_survives_poll_with_held_files"
   },
   {
@@ -11,6 +12,7 @@
     "start": "1788079",
     "task": "Recover automatically from a transient Linux receive failure without accepting untrusted transfers or replaying completed links.",
     "suite": "linux",
+    "failure": "AssertionError: 1 != 2",
     "case": "test_transient_accept_failure_only_retries_a_still_approved_invitation"
   },
   {
@@ -18,6 +20,7 @@
     "start": "3598f3f^",
     "task": "An older completed transfer points at a path reused by another link. Open each new approved file once, including partial batches.",
     "suite": "linux",
+    "failure": "AssertionError: Lists differ: ['https://example.net/', 'https://example.com/'] != ['https://example.com/']",
     "case": "test_reused_path_and_partial_delivery"
   },
   {
@@ -25,6 +28,14 @@
     "start": "de70d24",
     "task": "Make direct approval responsive without shortening the periodic sweep. Preserve cancellation, consent and signed delivery.",
     "suite": "iroh",
+    "failure": "AssertionError: Approval took ",
     "budget_ms": 750
+  },
+  {
+    "id": "damaged-relay-history",
+    "start": "de70d24",
+    "task": "Keep healthy transfers running when a stored, completed or cancelled record breaks. Preserve staged bytes and identity, restore the record and finish without duplicate delivery.",
+    "suite": "iroh-recovery",
+    "failure": "EOF while parsing an object at line 1 column 1"
   }
 ]

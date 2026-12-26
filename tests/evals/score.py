@@ -13,6 +13,19 @@ ROOT = Path(__file__).resolve().parents[2]
 CASES = json.loads(Path(__file__).with_name("tasks.json").read_text())
 
 
+def reproduced(case, stderr):
+    # A setup failure, timeout or unrelated assertion is never a baseline hit.
+    if not any(line.startswith(case["failure"]) for line in stderr.splitlines()):
+        return False
+    if case["suite"] == "linux":
+        return ("FAIL: " + case["case"] + " " in stderr and
+                stderr.rstrip().endswith("FAILED (failures=1)"))
+    if case["suite"] == "iroh-recovery":
+        return ("check_damaged_record(relay, transfer)" in stderr and
+                "JSONDecodeError: Expecting value" in stderr)
+    return case["suite"] == "iroh"
+
+
 def evaluate(case, baseline, core, work):
     tests = ROOT / "tests"
     if case["suite"] == "linux":
@@ -28,15 +41,19 @@ def evaluate(case, baseline, core, work):
             old = subprocess.check_output(["git", "show", case["start"] + ":Linux/transfer_view.py"], cwd=ROOT)
             (work / "Linux" / "transfer_view.py").write_bytes(old)
         command = [sys.executable, "-B", str(test), "LinkReceipts." + case["case"]]
-    else:
+    elif case["suite"] == "iroh":
         command = [sys.executable, "-B", str(tests / "iroh-approval.py"), str(core),
                    "--budget-ms", str(case["budget_ms"])]
+    elif case["suite"] == "iroh-recovery":
+        command = [sys.executable, "-B", str(tests / "iroh-handoff.py"), str(core),
+                   "--failover", "--recovery"]
+    else:
+        raise ValueError("Unknown evaluation suite " + case["suite"])
     start = time.perf_counter()
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=150)
     elapsed = time.perf_counter() - start
-    assertion = "AssertionError" in result.stderr
-    if result.returncode and not assertion:
-        raise RuntimeError(result.stderr[-1200:])
+    if result.returncode and not (baseline and reproduced(case, result.stderr)):
+        raise RuntimeError(f"{case['id']} failed unexpectedly\n{result.stderr[-1500:]}")
     return result.returncode == 0, elapsed
 
 
@@ -45,12 +62,15 @@ def main():
     parser.add_argument("--baseline", action="store_true")
     parser.add_argument("--core", type=Path, help="Engine built at de70d24 for baseline, otherwise candidate")
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--linux-only", action="store_true", help="Explicitly skip real peer tests")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")
+    if args.linux_only == bool(args.core):
+        parser.error("provide --core PATH for the full score or choose --linux-only")
     passed = total = 0
     for case in CASES:
-        if case["suite"] == "iroh" and not args.core:
+        if case["suite"] != "linux" and args.linux_only:
             print("SKIP", case["id"], "(supply --core)")
             continue
         timings = []
@@ -63,7 +83,7 @@ def main():
         passed += hits
         total += args.repeat
         print(case["id"], f"{hits}/{args.repeat}", f"median {statistics.median(timings):.3f}s")
-    print("Score", passed, "/", total)
+    print("Linux-only score" if args.linux_only else "Score", passed, "/", total)
     return int(passed != (0 if args.baseline else total))
 
 

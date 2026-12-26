@@ -6,13 +6,13 @@ Use a clean archive of the revision under test. Keep profiles and build outputs 
 
 [The task set](../tests/evals/tasks.json) records the problem, starting revision and acceptance test for each case. To evaluate a change to agent instructions or tools, give the agent the task text, the starting tree and its instructions in an isolated workspace. Record the model, tool versions, changed instructions, elapsed time and retries. Keep the scoring tests separate from the starting tree. Re-run the same tasks after changing a single input. The score measures tested behavior only. Check that fixes preserve data, permissions and compatibility separately.
 
-Use a full Git history for the baseline. Build the old desktop core from the revision specified for the Iroh case and use the current engine for the candidate. The baseline command expects every recorded bug to reproduce. Setup errors fail the run. Without an engine the scorer explicitly skips the real-peer case.
+Use a full Git history for the baseline. Build the old desktop core at the revision in the Iroh tasks and the candidate in separate Cargo target directories. Reusing the same output across timestamp-preserving archives can silently test the same executable twice. The baseline expects each specific recorded failure. An unrelated assertion, missing engine or setup error fails the run. Use `--linux-only` for an explicitly partial score.
 
 ```sh
 python3 -B tests/evals/score.py --baseline --core /path/to/previous-core
 python3 -B tests/evals/score.py --core /path/to/candidate-core
 python3 -B tests/iroh-approval.py /path/to/candidate-core --older /path/to/previous-core --budget-ms 750
-python3 -B tests/iroh-handoff.py /path/to/candidate-core --failover --budget 9
+python3 -B tests/iroh-handoff.py /path/to/candidate-core --failover --budget 9 --recovery
 ```
 
 The direct test times approval to file delivery with a warm median over eight sends and varying approval delays. It checks confirmation separately. The failover budget covers confirmed storage with the destination and preferred relay offline. Both use local disposable peers and contact Iroh discovery. Keep the original failed samples if discovery is slow. Neither test measures official Blip on a phone.
