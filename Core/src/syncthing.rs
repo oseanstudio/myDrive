@@ -1504,8 +1504,11 @@ fn local_browser_key(
         return name.to_string();
     }
     let folded = name.to_lowercase();
+    let Some(candidates) = case_names.get(&folded) else {
+        return name.to_string();
+    };
     let local = dir.join(name).canonicalize().ok();
-    for key in case_names.get(&folded).into_iter().flatten() {
+    for key in candidates {
         if local.is_some() && dir.join(key).canonicalize().ok() == local {
             return key.clone();
         }
