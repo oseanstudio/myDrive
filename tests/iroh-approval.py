@@ -1,6 +1,7 @@
 """Measure real direct handoffs. Run with a core binary and optionally a second (older) core."""
 import argparse
 import json
+from math import ceil
 from pathlib import Path
 import runpy
 from statistics import median
@@ -33,6 +34,7 @@ def check(root, sender, recipient, budget, rounds):
         src = root / "sample.url"
         src.write_bytes(b"[InternetShortcut]\nURL=https://example.org/\n")
         samples = []
+        receipts = []
         for delay in [0] + [0, .5, 1, 1.5] * rounds:
             transfer = a.call("send", paths=[str(src)], peer=b.peer)["transfer_id"]
             wait(b, transfer, "Invited")
@@ -42,9 +44,13 @@ def check(root, sender, recipient, budget, rounds):
             delivered = wait(b, transfer, "Completed")
             samples.append(round(1000 * (perf_counter() - start), 2))
             wait(a, transfer, "Completed")
+            receipts.append(round(1000 * (perf_counter() - start), 2))
             assert Path(delivered["link_files"][0]).read_bytes() == src.read_bytes()
         typical = median(samples[1:])
-        print(json.dumps(dict(cold_ms=samples[0], warm_ms=samples[1:], median_ms=typical)), flush=True)
+        rank = ceil(.95 * (len(samples) - 1)) - 1
+        print(json.dumps(dict(cold_ms=samples[0], warm_ms=samples[1:], median_ms=typical,
+                              p95_ms=sorted(samples[1:])[rank], receipt_median_ms=median(receipts[1:]),
+                              receipt_p95_ms=sorted(receipts[1:])[rank])), flush=True)
         if budget is not None and typical > budget:
             raise AssertionError(f"Approval took {typical} ms (budget {budget} ms)")
         if rounds > 1:
@@ -54,12 +60,14 @@ def check(root, sender, recipient, budget, rounds):
             for i in range(2500):
                 (folder / f"image_{i:05d}.bin").write_bytes(i.to_bytes(4, "little"))
             transfer = a.call("send", paths=[str(folder)], peer=b.peer)["transfer_id"]
-            wait(a, transfer, "Invited")
+            wait(b, transfer, "Invited")
             samples = []
             for _ in range(100):
                 start = perf_counter()
                 snapshot = b.call("poll")
                 samples.append(1000 * (perf_counter() - start))
+            assert any(t["transfer_id"] == transfer and t["status"] == "Invited"
+                       for t in snapshot["transfers"])
             print(json.dumps(dict(folder_poll_ms=median(samples), count=len(snapshot["transfers"]))), flush=True)
             a.call("cancel", id=transfer)
             wait(b, transfer, "Cancelled")
