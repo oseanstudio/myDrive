@@ -14,6 +14,9 @@ public sealed class BlipLinkOpener
     private readonly Func<Uri, Task> open;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly HashSet<string> handled;
+    // Remember confirmed skips for this session only. Larger histories fall back
+    // to the hashed ledger without evicting and rehashing the same IDs each poll.
+    private readonly HashSet<string> skipped = new(StringComparer.Ordinal);
     private string session = "";
     private int generation;
     public string LastError { get; private set; } = "";
@@ -47,7 +50,9 @@ public sealed class BlipLinkOpener
             OpenedThisPass = 0;
             int currentGeneration = generation;
             string scope = Hash(status.UserId + ":" + status.DeviceId);
-            var incoming = transfers.Where(t => t.Direction == "Incoming" && t.ConfirmedComplete && Guid.TryParseExact(t.Id, "D", out _)).ToList();
+            if (session != scope) skipped.Clear();
+            var incoming = transfers.Where(t => t.Direction == "Incoming" && t.ConfirmedComplete &&
+                !skipped.Contains(t.Id) && Guid.TryParseExact(t.Id, "D", out _)).ToList();
             // A fresh attachment is a baseline, not a reason to reopen transfer history.
             if (session != scope || (!enabled && route == null))
             {
@@ -58,9 +63,14 @@ public sealed class BlipLinkOpener
             }
             foreach (var transfer in incoming)
             {
-                if (handled.Contains(Hash(scope + ":skip:" + transfer.Id))) continue;
+                string skipKey = Hash(scope + ":skip:" + transfer.Id);
+                if (handled.Contains(skipKey))
+                {
+                    if (skipped.Count < 2048) skipped.Add(transfer.Id);
+                    continue;
+                }
                 bool forward = queue != null && route?.Matches(transfer) == true;
-                if (!forward && (!enabled || permitted?.Invoke(transfer) != true)) { handled.Add(Hash(scope + ":skip:" + transfer.Id)); Save(); continue; }
+                if (!forward && (!enabled || permitted?.Invoke(transfer) != true)) { handled.Add(skipKey); Save(); continue; }
                 bool opened = false, allOpened = transfer.LinkOnly;
                 foreach (var file in transfer.LinkFiles.Take(256))
                 {

@@ -92,4 +92,30 @@ var failureNotice = new BlipLinkOpener(Path.Combine(root,"failnotice.json"), _ =
 await failureNotice.ProcessAsync(status,[],true,_=>true,onOpened:dismissed.Add);
 await failureNotice.ProcessAsync(status,[web],true,_=>true,onOpened:dismissed.Add);
 Check(dismissed.Count == 1, "failed browser launch leaves its notification visible");
+
+int historyOpens = 0;
+var cached = new BlipLinkOpener(Path.Combine(root, "history.json"), _ => { historyOpens++; return Task.CompletedTask; });
+var baseline = Enumerable.Range(0, 2100).Select(_ => Transfer()).ToArray();
+baseline[0].Id = baseline[0].Id.ToUpperInvariant();
+await cached.ProcessAsync(status, baseline, true, _ => true);
+await cached.ProcessAsync(status, baseline, true, _ => true);
+var recent = baseline.Take(100).ToArray();
+await cached.ProcessAsync(status, recent, true, _ => true);
+long start = GC.GetAllocatedBytesForCurrentThread();
+await cached.ProcessAsync(status, recent, true, _ => true);
+long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+Check(historyOpens == 0 && cached.LastError == "", "oversized history and mixed-case IDs stay skipped");
+Check(allocated < 16 * 1024, "an idle poll of 100 skipped transfers avoids per-transfer hash allocations");
+
+var otherDevice = new BlipStatus { Authenticated = true, UserId = status.UserId, DeviceId = Guid.NewGuid().ToString() };
+await cached.ProcessAsync(otherDevice, [], true, _ => true);
+await cached.ProcessAsync(otherDevice, [baseline[0]], true, _ => true);
+Check(historyOpens == 1, "a different device can receive an ID skipped in the previous session");
+await cached.ProcessAsync(status, [], true, _ => true);
+await cached.ProcessAsync(status, [baseline[0]], true, _ => true);
+cached.ResetSession();
+var afterReset = Transfer();
+await cached.ProcessAsync(status, [afterReset], true, _ => true);
+await cached.ProcessAsync(status, [afterReset], true, _ => true);
+Check(historyOpens == 1 && cached.LastError == "", "returning to an earlier device and reconnecting never replays history");
 Console.WriteLine(JsonSerializer.Serialize(new{ok=true,checks},new JsonSerializerOptions{WriteIndented=true}));
