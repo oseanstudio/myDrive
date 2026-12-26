@@ -8,6 +8,10 @@ on:
       - 'Directory/**'
       - 'Mobile/**'
       - 'tests/iroh-*.py'
+      - 'tests/evals/**'
+      - 'tests/linux-link-receipts.py'
+      - 'tests/BlipLinkChecks/**'
+      - 'tests/BlipTrustChecks/**'
       - '.github/workflows/verify.yml'
 permissions:
   contents: read
@@ -20,6 +24,8 @@ jobs:
     timeout-minutes: 25
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/../mydrive-tests
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -27,11 +33,26 @@ jobs:
       - run: node tests/source-safety.mjs .
       - run: node --test Directory/test/worker.test.mjs
       - run: python3 -B tests/linux-link-receipts.py
+      - run: python3 -B tests/evals/test_score.py
+      - id: rust
+        run: echo "version=$(rustc -V | cut -d' ' -f2,3 | tr -d ' (')" >> "$GITHUB_OUTPUT"
+      - name: Reuse debug dependencies across verification runs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: verify-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Core/Cargo.*', 'Mobile/Iroh/Cargo.*') }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ${{ env.CARGO_TARGET_DIR }}/debug/build
+            ${{ env.CARGO_TARGET_DIR }}/debug/deps
+            ${{ env.CARGO_TARGET_DIR }}/debug/.fingerprint
+            !${{ env.CARGO_TARGET_DIR }}/debug/**/*mydrive*
+            !${{ env.CARGO_TARGET_DIR }}/debug/**/smb_health-*
       - run: cargo test --locked --manifest-path Core/Cargo.toml
       - run: cargo test --locked --manifest-path Mobile/Iroh/Cargo.toml
       - run: cargo build --locked --manifest-path Core/Cargo.toml
       - run: python3 -B tests/iroh-approval.py "$CARGO_TARGET_DIR/debug/mydrive-core" --budget-ms 750
-      - run: python3 -B tests/iroh-handoff.py "$CARGO_TARGET_DIR/debug/mydrive-core" --failover --budget 9
+      - run: python3 -B tests/iroh-handoff.py "$CARGO_TARGET_DIR/debug/mydrive-core" --failover --budget 9 --recovery
   receipts:
     runs-on: windows-2025
     timeout-minutes: 10
