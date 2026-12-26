@@ -290,8 +290,11 @@ class TransferView:
             elif relay.get("action") == "accept":
                 self.blip.request("accept", relay["id"])
 
-            def claim(operation, transfer_id, value=""):
-                token = hashlib.sha256(f"{identity}:{operation}:{transfer_id}:{value}".encode()).hexdigest()
+            def receipt(operation, transfer_id, value=""):
+                return hashlib.sha256(f"{identity}:{operation}:{transfer_id}:{value}".encode()).hexdigest()
+
+            def claim(operation, transfer_id):
+                token = receipt(operation, transfer_id)
                 if token in receipts:
                     return False
                 receipts.add(token)
@@ -335,9 +338,20 @@ class TransferView:
                         self.clipboard_pending.discard(key)
                         copies.append(transfer)
                 if completed(transfer) and transfer_id not in self.history and links:
+                    before = len(receipts)
                     for path in locations[:256]:
-                        if (url := link_url(path)) and claim("open", transfer_id, url):
+                        # A later download may reuse this path. Only retry unreadable shortcuts.
+                        location = receipt("link-file", transfer_id, path)
+                        if location in receipts or not (url := link_url(path)):
+                            continue
+                        receipts.add(location)
+                        # Keep existing URL receipts for relocated files and duplicate destinations.
+                        destination = receipt("open", transfer_id, url)
+                        if destination not in receipts:
+                            receipts.add(destination)
                             urls.append(url)
+                    if len(receipts) != before:
+                        save_settings("blip-receipts.json", sorted(receipts))
             return snapshot, urls, notices, copies
 
         def arrived(result):

@@ -1,0 +1,96 @@
+"""Headless Linux receiver checks. Run with python3 tests/linux-link-receipts.py."""
+import hashlib
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Linux"))
+with patch.dict(sys.modules, {"gi": MagicMock(), "gi.repository": MagicMock()}):
+    import transfer_view as receiver
+
+
+class LinkReceipts(unittest.TestCase):
+    def setUp(self):
+        self.peer = f"{uuid4()}:{uuid4()}"
+        self.status = dict(authenticated=True, iroh_id="fixture", user_id=str(uuid4()), device_id=str(uuid4()))
+        self.rows = []
+        self.files = {"one.url": "https://example.org/", "two.url": "https://example.org/"}
+        self.read = Mock(side_effect=self.files.get)
+        self.ledger = {}
+        self.write = Mock(side_effect=self.ledger.__setitem__)
+        mocks = patch.multiple(receiver, read_settings=self.ledger.get, save_settings=self.write, link_url=self.read)
+        mocks.start()
+        self.addCleanup(mocks.stop)
+        # Run the real poll worker without starting GTK, opening links or connecting to a service.
+        view = self.view = receiver.TransferView.__new__(receiver.TransferView)
+        view.identity = ""
+        view.clipboard_pending = set()
+        view.catalog = lambda _: {self.peer: {"links": True}}
+        view.blip = SimpleNamespace(monitor=lambda _: {"status": self.status, "transfers": self.rows})
+        view.app = SimpleNamespace(preferences={}, fixture=True, work=self.work)
+        self.poll()
+
+    def work(self, lane, title, operation, callback, **kwargs):
+        self.urls = operation()[1]
+
+    def poll(self):
+        self.view.refresh(quiet=False)
+        return self.urls
+
+    def receive(self, *paths):
+        row = dict(transfer_id=str(uuid4()), direction="Incoming", peer=self.peer, status="Completed",
+                   completed=True, link_files=list(paths), link_only=True)
+        self.rows.append(row)
+        return row
+
+    def test_reused_path_and_partial_delivery(self):
+        self.receive("one.url", "two.url", "later.url")
+        self.assertEqual(self.poll(), ["https://example.org/"])
+        self.assertEqual(self.write.call_count, 1)
+        self.files.update({"one.url": "https://example.net/", "later.url": "https://example.com/"})
+        self.read.reset_mock()
+        self.assertEqual(self.poll(), ["https://example.com/"])
+        self.read.assert_called_once_with("later.url")
+        self.read.reset_mock()
+        for _ in range(10):
+            self.assertEqual(self.poll(), [])
+        self.read.assert_not_called()
+        self.receive("one.url")
+        self.assertEqual(self.poll(), ["https://example.net/"])
+
+    def test_legacy_claim_and_relocated_duplicate(self):
+        row = self.receive("one.url")
+        token = f"{self.view.identity}:open:{row['transfer_id']}:https://example.org/"
+        old = hashlib.sha256(token.encode()).hexdigest()
+        self.ledger["blip-receipts.json"] = [old]
+        self.assertEqual(self.poll(), [])
+        row["link_files"] = ["two.url"]
+        self.assertEqual(self.poll(), [])
+        self.read.reset_mock()
+        self.assertEqual(self.poll(), [])
+        self.read.assert_not_called()
+        self.assertIn(old, self.ledger["blip-receipts.json"])
+
+    def test_history_permissions_and_failed_save(self):
+        self.receive("one.url")
+        self.view.identity = ""
+        self.assertEqual(self.poll(), [])
+        row = self.receive("two.url")
+        row["peer"] = f"{uuid4()}:{uuid4()}"
+        self.assertEqual(self.poll(), [])
+        row["peer"] = self.peer
+        self.view.app.preferences["blip_open"] = False
+        self.assertEqual(self.poll(), [])
+        self.read.assert_not_called()
+        self.view.app.preferences["blip_open"] = True
+        with patch.object(receiver, "save_settings", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.poll()
+        self.assertEqual(self.poll(), ["https://example.org/"])
+
+
+if __name__ == "__main__":
+    unittest.main()
