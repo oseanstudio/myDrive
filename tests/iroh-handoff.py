@@ -1,4 +1,4 @@
-"""Opt-in integration test. Uses real Iroh discovery and disposable local profiles."""
+"""Run with a core binary and optionally --failover. Uses disposable Iroh peers."""
 import json
 from pathlib import Path
 import subprocess
@@ -48,6 +48,11 @@ class Device:
 def run(root):
     a, b, relay = devices = [Device(root, name) for name in ("sender", "recipient", "relay")]
     try:
+        primary = None
+        if "--failover" in sys.argv[2:]:
+            primary = Device(root, "primary")
+            devices.append(primary)
+            primary.call("host", enabled=True)
         for device in devices:
             for other in devices:
                 if device != other:
@@ -61,14 +66,21 @@ def run(root):
         assert not b.downloads.exists()
         print("Invitation withdrawn without publishing files", flush=True)
 
+        if primary:
+            for end in (a, b):
+                end.call("relay", id=primary.id, enabled=True)
+            primary.stop()
         for end in (a, b):
             end.call("relay", id=relay.id, enabled=True)
         relay.call("host", enabled=True)
         b.stop()
         transfer = a.call("send", peer=b.peer, paths=[str(file)])["transfer_id"]
         file.unlink()
-        a.wait(transfer, "Paused")
+        stored = a.wait(transfer, "Paused")
+        assert stored["via"] == relay.peer
         assert relay.call("poll")["holding"] == 1
+        payload = relay.profile / transfer.replace("-", "") / "0"
+        assert payload.is_file()
         a.stop()
         relay.stop()
         relay.start()
@@ -76,6 +88,11 @@ def run(root):
         invitation = b.wait(transfer, "Invited")
         assert invitation["peer"] == a.peer and invitation["link_only"]
         assert not b.downloads.exists()
+        assert payload.is_file()
+        assert b.wait(cancelled, "Cancelled")["dismissed"]
+        b.downloads.mkdir()
+        existing = b.downloads / file.name
+        existing.write_text("unrelated")
         b.call("accept", id=transfer)
         item = b.wait(transfer, "Completed")
         assert len(item["link_files"]) == 1
@@ -85,7 +102,8 @@ def run(root):
         assert relay.call("poll")["holding"] == 0
         for device in devices:
             assert not (device.profile / transfer.replace("-", "") / "0").exists()
-        assert len(list(b.downloads.iterdir())) == 1
+        assert existing.read_text() == "unrelated"
+        assert len(list(b.downloads.iterdir())) == 2
         print("Offline handoff, restart, approval, delivery receipt and cleanup passed")
     finally:
         for device in devices:
