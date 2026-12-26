@@ -8,4 +8,5 @@ Compact native UI is a product priority on every platform. Follow [docs/NATIVE-U
 - Use each platform's native controls and accessibility conventions. Do not substitute a web UI for the native shell.
 - Verify dimensions, overflow, long names, error/offline/paused states and light/dark appearance. Preserve sync configuration while checking layout.
 - Use isolated profiles for CI builds and tests. Record signed-in device tests separately from CI results.
+- For relay, receive or sync fixes, reproduce the failure first using the [regression checks](docs/REGRESSION-CHECKS.md). Distinguish the phone finishing an upload from the destination confirming delivery.
 - Enable received web-link opening by default, but only for senders explicitly approved for the current Blip account. Unapproved senders require myDrive's own receive UI. Preserve explicit opt-outs, completed-incoming-only HTTP/HTTPS validation, background processing and no history replay. Do not label a port's Blip support as implemented until its receiver is wired up.
