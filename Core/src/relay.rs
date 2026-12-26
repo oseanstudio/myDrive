@@ -13,16 +13,7 @@ const PROBE_WINDOW: u64 = 35;
 const MAX_INBOX: usize = 256;
 type Result<T> = std::result::Result<T, String>;
 
-fn uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
-}
+use crate::automation::uuid;
 
 fn id() -> Result<String> {
     let mut bytes = [0; 16];
