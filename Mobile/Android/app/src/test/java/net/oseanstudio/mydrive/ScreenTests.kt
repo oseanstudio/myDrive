@@ -18,6 +18,33 @@ import java.io.File
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import androidx.lifecycle.ViewModelProvider
+import android.content.Intent
+import android.net.Uri
+import org.robolectric.Robolectric
+import org.junit.Assert.assertEquals
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[35])
+class ShareIntentTests {
+    @Test fun aNewTextShareDoesNotIncludeAnEarlierAttachment() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        try {
+            val model = ViewModelProvider(controller.get())[DriveModel::class.java]
+            val file = Uri.parse("content://fixture/previous.txt")
+            controller.newIntent(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, file))
+            assertEquals(listOf(file), model.selected)
+            val link = "https://example.org/current"
+            controller.newIntent(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, link))
+            assertEquals(link, model.sharedText)
+            assertEquals(emptyList<Uri>(), model.selected)
+            controller.newIntent(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, file))
+            assertEquals(listOf(file), model.selected)
+            assertEquals(null, model.sharedText)
+        } finally {
+            controller.destroy()
+        }
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

@@ -100,7 +100,11 @@ class MainActivity: ComponentActivity() {
     }
     @Suppress("DEPRECATION") private fun receive(intent: Intent,model: DriveModel){
         if(intent.action==Intent.ACTION_SEND_MULTIPLE)model.selected=intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty().filter{it.scheme=="content"}
-        else if(intent.action==Intent.ACTION_SEND)intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.takeIf{it.scheme=="content"}?.let{model.selected=listOf(it)}
+        else if (intent.action == Intent.ACTION_SEND) {
+            // Each share replaces the previous attachment, including text-only shares.
+            model.selected = listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                ?.takeIf { it.scheme == "content" })
+        }
         model.sharedText=intent.getStringExtra(Intent.EXTRA_TEXT)
     }
 }
