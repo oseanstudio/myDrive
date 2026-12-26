@@ -10,7 +10,7 @@ pub(super) const MAX_HEADER: usize = 16 * 1024 * 1024;
 
 pub(super) fn save(path: &Path, value: &impl Serialize) -> Result<()> {
     let mut out = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    serde_json::to_writer(&mut out, value)?;
+    crate::json_file::write(&mut out, value)?;
     out.as_file().sync_all()?;
     out.persist(path)?;
     Ok(())

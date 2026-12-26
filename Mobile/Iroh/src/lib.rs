@@ -3,6 +3,8 @@
 #[path = "../../../Core/src/iroh_transfer/mod.rs"]
 #[allow(dead_code)]
 mod iroh_transfer;
+#[path = "../../../Core/src/json_file.rs"]
+mod json_file;
 
 use anyhow::{ensure, Result};
 use iroh_transfer::Node;

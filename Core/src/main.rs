@@ -4,6 +4,7 @@ mod client;
 mod cloud;
 mod desktop_update;
 mod iroh_transfer;
+mod json_file;
 mod model;
 mod mcp;
 mod relay;
