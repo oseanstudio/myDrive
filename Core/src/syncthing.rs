@@ -1771,8 +1771,9 @@ mod tests {
         set_download_rule(&mut rules, "docs/report.txt");
         let pinned = render_rules(&cold, &rules, false).unwrap();
         assert_eq!(parse_managed(&pinned).unwrap(), rules);
-        assert!(pinned.iter().position(|line| line == "!/docs/report.txt") <
-                pinned.iter().position(|line| line == "**"));
+        let pin = pinned.iter().position(|line| line == "!/docs/report.txt").expect("explicit pin");
+        let fallback = pinned.iter().position(|line| line == "**").expect("on-demand fallback");
+        assert!(pin < fallback);
         let warm = render_rules_for_mode(&pinned, &rules, false, false).unwrap();
         assert!(!on_demand_mode(&warm).unwrap());
         assert!(warm.contains(&existing[0]));

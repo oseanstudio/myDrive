@@ -38,10 +38,18 @@ mod tests {
         assert!(load(d.path()).is_err());
     }
     #[test]
-    fn empty_store_roundtrip_and_replace() {
+    fn saved_bookmarks_roundtrip_and_can_be_replaced_with_an_empty_list() {
         let d = tempfile::tempdir().unwrap();
+        let bookmark: Bookmark = serde_json::from_value(serde_json::json!({
+            "id":"fixture", "nickname":"Documents", "protocol":"local", "host":d.path()
+        })).unwrap();
+        save(d.path(), std::slice::from_ref(&bookmark)).unwrap();
+        assert_eq!(
+            serde_json::to_value(load(d.path()).unwrap()).unwrap(),
+            serde_json::json!([bookmark])
+        );
         save(d.path(), &[]).unwrap();
-        save(d.path(), &[]).unwrap();
+        assert!(d.path().join("bookmarks.json").is_file());
         assert!(load(d.path()).unwrap().is_empty());
     }
 }
