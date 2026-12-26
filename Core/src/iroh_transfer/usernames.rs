@@ -80,16 +80,63 @@ fn valid_device_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 100 && !name.chars().any(char::is_control)
 }
 
+impl Settings {
+    fn check_username_change(
+        &self,
+        op: &str,
+        handle: &str,
+        name: &str,
+        target: &str,
+    ) -> Result<()> {
+        match op {
+            "publish" => {
+                ensure!(valid_device_name(name), "Enter a device name");
+                if let Some(current) = &self.username {
+                    ensure!(
+                        current == handle,
+                        "Hide this device from @{current} before publishing under another username"
+                    );
+                }
+            }
+            "allow" | "revoke" => {
+                let id: EndpointId = target
+                    .parse()
+                    .map_err(|_| anyhow!("Choose a paired device"))?;
+                ensure!(
+                    op == "revoke" || self.peers.contains_key(&peer(id)),
+                    "Pair this device first"
+                );
+            }
+            "hide" => {}
+            _ => return Err(anyhow!("Invalid username action")),
+        }
+        Ok(())
+    }
+}
+
 impl Node {
     pub(super) async fn usernames(&self, action: &str, q: Value) -> Result<Value> {
-        let field = |name: &str| q[name].as_str().unwrap_or("");
         // Release clients share one namespace. Debug builds can target an isolated test directory.
         let origin = if cfg!(debug_assertions) {
             std::env::var("MYDRIVE_USERNAME_DIRECTORY").unwrap_or_else(|_| PRODUCTION.to_owned())
         } else {
             PRODUCTION.to_owned()
         };
+        self.username_request(&origin, action, q).await
+    }
+
+    async fn username_request(&self, origin: &str, action: &str, q: Value) -> Result<Value> {
+        let field = |name: &str| q[name].as_str().unwrap_or("");
         let handle = normalize(field("handle"))?;
+        let op = action
+            .strip_prefix("username.")
+            .context("Invalid username action")?;
+        let name = field("name").trim();
+        let target = field("id");
+        let validate = |s: &Settings| s.check_username_change(op, &handle, name, target);
+        if op != "lookup" {
+            validate(&self.state.lock().await.settings)?;
+        }
         let url = Url::parse(&format!("{origin}/v1/{handle}"))?;
         let client = Client::builder()
             .timeout(Duration::from_secs(8))
@@ -104,7 +151,7 @@ impl Node {
             read_profile(response).await
         };
         let profile = read().await?;
-        if action == "username.lookup" {
+        if op == "lookup" {
             let own_id = self.ep.id().to_string();
             let mut devices = Vec::new();
             for device in profile.devices.into_iter().filter(|d| d.id != own_id) {
@@ -122,31 +169,8 @@ impl Node {
             }
             return Ok(json!({"ok":true, "handle":handle, "devices":devices}));
         }
-        let op = action
-            .strip_prefix("username.")
-            .context("Invalid username action")?;
-        let name = field("name").trim();
-        let target = field("id");
-        {
-            let s = self.state.lock().await;
-            if op == "publish" {
-                ensure!(valid_device_name(name), "Enter a device name");
-                if let Some(current) = &s.settings.username {
-                    ensure!(
-                        current == &handle,
-                        "Hide this device from @{current} before publishing under another username"
-                    );
-                }
-            } else if matches!(op, "allow" | "revoke") {
-                let id: EndpointId = target
-                    .parse()
-                    .map_err(|_| anyhow!("Choose a paired device"))?;
-                ensure!(
-                    op == "revoke" || s.settings.peers.contains_key(&peer(id)),
-                    "Pair this device first"
-                );
-            }
-        }
+        // Pairings or the active username may have changed during the directory read.
+        validate(&self.state.lock().await.settings)?;
         let message = serde_json::to_string(&Change {
             handle: &handle,
             audience: url.origin().ascii_serialization(),
@@ -184,6 +208,43 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn invalid_changes_fail_before_contacting_the_directory() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let (node, _lock) = Node::open(tmp.path().join("profile"), tmp.path().join("out")).await?;
+        let target = SecretKey::from_bytes(&[7; 32]).public().to_string();
+        // An invalid origin makes any attempt to prepare a request fail distinctly.
+        for (action, expected) in [
+            ("username.publish", "Enter a device name"),
+            ("username.allow", "Pair this device first"),
+        ] {
+            let args = json!({"handle":"alice","name":"  ","id":target});
+            let err = node.username_request("", action, args).await.unwrap_err();
+            assert_eq!(err.to_string(), expected);
+        }
+        node.close().await;
+        Ok(())
+    }
+
+    #[test]
+    fn recheck_pairing_before_allow_but_keep_revocation_available() {
+        let mut settings = Settings::default();
+        let id = SecretKey::from_bytes(&[7; 32]).public();
+        let target = id.to_string();
+        settings.peers.insert(peer(id), "Laptop".into());
+        let check = |s: &Settings, op| s.check_username_change(op, "alice", "", &target);
+        assert!(check(&settings, "allow").is_ok());
+        settings.peers.clear();
+        assert!(check(&settings, "allow").is_err());
+        assert!(check(&settings, "revoke").is_ok());
+        assert!(check(&settings, "publish").is_err());
+        settings.username = Some("existing".into());
+        assert!(settings
+            .check_username_change("publish", "alice", "Mac", "")
+            .is_err());
+    }
+
     #[test]
     fn exact_handle_normalization() {
         assert_eq!(normalize(" @Osean_1 ").unwrap(), "osean_1");
