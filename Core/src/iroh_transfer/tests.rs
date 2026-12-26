@@ -88,6 +88,27 @@ fn staged_files_are_immutable_and_downloads_do_not_overwrite() -> Result<()> {
 }
 
 #[tokio::test]
+async fn send_schedules_only_the_new_transfer_without_waiting_for_a_sweep() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (node, _lock) = Node::open(tmp.path().join("profile"), tmp.path().join("out")).await?;
+    let other = SecretKey::from_bytes(&[7; 32]).public();
+    node.command(json!({"action":"pair","id":other.to_string(),"name":"Fixture"}))
+        .await?;
+    let src = tmp.path().join("test.txt");
+    fs::write(&src, b"test")?;
+    let send = json!({"action":"send","peer":peer(other),"paths":[src]});
+    node.command(send.clone()).await?;
+    // Simulate the end of a sweep on this single-thread runtime. No timer,
+    // discovery or network response is needed to observe the dispatch claim.
+    node.state.lock().await.dispatcher_started = true;
+    let result = node.command(send).await?;
+    let id = result["transfer_id"].as_str().unwrap().replace('-', "");
+    let state = node.state.try_lock().unwrap();
+    assert_eq!(state.active, HashSet::from([id]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn pairing_privileges_and_identity_survive_restart() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().join("profile");

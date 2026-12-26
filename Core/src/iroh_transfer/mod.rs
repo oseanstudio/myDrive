@@ -162,6 +162,7 @@ struct State {
     settings: Settings,
     jobs: HashMap<String, Job>,
     active: HashSet<String>,
+    dispatcher_started: bool,
     seen: HashMap<String, Instant>,
 }
 #[derive(Clone)]
@@ -244,6 +245,7 @@ impl Node {
             settings,
             jobs,
             active: HashSet::new(),
+            dispatcher_started: false,
             seen: HashMap::new(),
         };
         Ok((
@@ -423,7 +425,12 @@ impl Node {
                 })
                 .await??;
                 let id = job.offer.manifest.id.clone();
-                self.state.lock().await.jobs.insert(id.clone(), job);
+                let mut s = self.state.lock().await;
+                s.jobs.insert(id.clone(), job);
+                // The first sweep handles any sends queued before start().
+                if s.dispatcher_started {
+                    self.start_dispatch(&mut s, id.clone());
+                }
                 Ok(json!({"ok":true,"transfer_id":uuid(&id)}))
             }
             "accept" | "accept-manual" | "cancel" | "retry" => {
@@ -449,6 +456,9 @@ impl Node {
                 self.persist(job)?;
                 if job.done() {
                     self.clean(job);
+                }
+                if (job.withdraw || action == "retry") && s.dispatcher_started {
+                    self.start_dispatch(&mut s, id.clone());
                 }
                 Ok(json!({"ok":true,"transfer_id":uuid(&id),"phase":"receiving_confirmed"}))
             }

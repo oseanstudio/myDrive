@@ -68,6 +68,7 @@ impl Node {
             loop {
                 {
                     let mut s = n.state.lock().await;
+                    s.dispatcher_started = true;
                     if Instant::now() >= next {
                         next = Instant::now() + Duration::from_secs(20);
                         for id in s.settings.peers.keys().cloned() {
@@ -104,26 +105,28 @@ impl Node {
                         .map(|(id, _)| id.clone())
                         .collect();
                     for id in ids {
-                        s.active.insert(id.clone());
-                        let node = n.clone();
-                        tokio::spawn(async move {
-                            let _ = node.dispatch(&id).await;
-                            let mut s = node.state.lock().await;
-                            if let Some(j) = s.jobs.get_mut(&id) {
-                                if j.status == "Active" {
-                                    j.change(if j.role == Role::Relay {
-                                        "Stored"
-                                    } else {
-                                        "Pending"
-                                    });
-                                }
-                            }
-                            s.active.remove(&id);
-                        });
+                        n.start_dispatch(&mut s, id);
                     }
                 }
                 sleep(Duration::from_secs(2)).await;
             }
+        });
+    }
+    // User actions and the periodic recovery loop share the same per-job lock.
+    pub(super) fn start_dispatch(&self, s: &mut State, id: String) {
+        if !s.active.insert(id.clone()) {
+            return;
+        }
+        let node = self.clone();
+        tokio::spawn(async move {
+            let _ = node.dispatch(&id).await;
+            let mut s = node.state.lock().await;
+            if let Some(j) = s.jobs.get_mut(&id) {
+                if j.status == "Active" {
+                    j.change(if j.role == Role::Relay { "Stored" } else { "Pending" });
+                }
+            }
+            s.active.remove(&id);
         });
     }
     async fn connect(&self, to: &str) -> Result<Connection> {
@@ -328,6 +331,7 @@ impl Node {
         let (job, mut targets) = {
             let s = self.state.lock().await;
             let j = &s.jobs[id];
+            ensure!(!j.done() || j.withdraw);
             let m = &j.offer.manifest;
             ensure!(s.settings.peers.contains_key(&m.to));
             if j.role == Role::Relay {
