@@ -16,6 +16,12 @@ if arguments.count >= 2, arguments[1] == "--blip-background-engine" {
     catch { exit(BlipMacEngine.launch.rawValue) }
     exit(0)
 }
+if arguments.count == 3, arguments[1] == "--diagnose-offscreen" {
+    try MainActor.assumeIsolated {
+        try Diagnostics.runOffscreen(URL(fileURLWithPath: arguments[2], isDirectory: true))
+    }
+    exit(0)
+}
 if let index = arguments.firstIndex(of: "--diagnose-layout"),index+1<arguments.count {
     Diagnostics.runLayout(outputDirectory:arguments[index+1])
 }

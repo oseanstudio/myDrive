@@ -186,53 +186,69 @@ enum Diagnostics {
                         captures.append(file)
                     }
                 }
-                let received=try receivedFileCheck(directory:directory,captures:&captures,peer:peer)
-                let outbox=directory.appendingPathComponent("fixture-outbox")
-                let link=try BlipSendPayload.textPayload("https://example.test/local-fixture",outbox:outbox)
-                defer { link.discard() }
-                guard BlipWebLink.read(link.files[0].path)?.host == "example.test" else { throw BlipReceiverError.message("Clipboard link fixture did not round trip") }
-                let clipboard = NSPasteboard.withUniqueName()
-                defer { clipboard.releaseGlobally() }
-                let address = "example.com/?mydrive-check=win0445"
-                clipboard.setString(address, forType: .string)
-                let implicitLink = try BlipSendPayload.clipboard(clipboard, outbox: outbox)
-                defer { implicitLink.discard() }
-                guard implicitLink.files.first?.pathExtension == "url",
-                      implicitLink.files.first.flatMap({ BlipWebLink.read($0.path)?.absoluteString }) == "https://" + address else {
-                    throw BlipReceiverError.message("A copied web address without its scheme did not round trip")
-                }
-                for text in ["notes.txt", "/Users/Shared/report.txt", "user@example.com/path", "file://example.com/path"] {
-                    let plain = try BlipSendPayload.textPayload(text, outbox: outbox)
-                    defer { plain.discard() }
-                    guard plain.files.first?.pathExtension == "txt" else {
-                        throw BlipReceiverError.message("Non-web clipboard text was converted to a shortcut")
-                    }
-                }
-                let batch = try BlipSendPayload.textPayload("https://example.test/one\nhttps://example.test/two", outbox: outbox)
-                defer { batch.discard() }
-                guard batch.files.compactMap({ BlipWebLink.read($0.path)?.path }) == ["/one", "/two"] else {
-                    throw BlipReceiverError.message("Multiple clipboard links did not round trip")
-                }
-                let multiline=try BlipSendPayload.textPayload("https://example.test/\nSecond line",outbox:outbox)
-                defer { multiline.discard() }
-                guard multiline.files[0].pathExtension == "txt" else { throw BlipReceiverError.message("Multiline text was converted to a shortcut") }
-                BlipSendPayload.forFiles(multiline.files).discard()
-                guard FileManager.default.fileExists(atPath:multiline.files[0].path) else { throw BlipReceiverError.message("Cancelling lost an original file") }
-                multiline.discard()
-                guard !FileManager.default.fileExists(atPath:multiline.files[0].path) else { throw BlipReceiverError.message("Cancelled staging file was retained") }
-                let childState=AppState();childState.snapshot=fixtureSnapshot(folderCount:1)
-                childState.syncBrowse=SyncBrowseState(folderId:"demo-0",label:"Demo folder",path:"project",result:BrowseResult(from:["entries":[]]))
-                childState.view = .syncFiles
-                render(PopupRootView().environmentObject(childState),height:PopupMetrics.maxHeight,to:directory.appendingPathComponent("subfolder-browser.png"));captures.append("subfolder-browser.png")
-                childState.shareBrowsedSubfolder()
-                guard childState.shareFolderPath=="/tmp/demo/0/project" else {throw BlipReceiverError.message("Subfolder sharing selected the wrong root")}
-                render(PopupRootView().environmentObject(childState),height:PopupMetrics.maxHeight,to:directory.appendingPathComponent("subfolder-share.png"));captures.append("subfolder-share.png")
+                let received = try transferFixtures(directory: directory, captures: &captures, peer: peer)
                 let report:JSON=["layout":layout,"captures":captures,"received_files":received,"send_payload_checks":"pass","sign_in_paste":"pass","active_transfers_only":true,"status_mark_padded":true,"status_mark_fixed_template":true,"native_receive_chrome":true,"visible_recipient_list":true,"fixtures_only":true]
                 try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]).write(to:directory.appendingPathComponent("layout-report.json"))
                 guard layout["result"] as? String == "pass" else {exit(1)}
             } catch { print("Layout diagnostics failed: \(error.localizedDescription)");exit(1) }
         }
         exit(0)
+    }
+
+    // A background release must not activate a sign-in alert or claim the menu bar.
+    @MainActor static func runOffscreen(_ directory: URL) throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var captures: [String] = []
+        let layout = layoutCheck(directory: directory, captures: &captures)
+        guard layout["result"] as? String == "pass" else { throw BlipReceiverError.message("Layout regression") }
+        _ = try transferFixtures(directory: directory, captures: &captures, peer: "fixture:desktop")
+        print("Offscreen layout and transfer checks passed (\(captures.count) captures)")
+    }
+
+    @MainActor private static func transferFixtures(directory: URL, captures: inout [String], peer: String) throws -> JSON {
+        let received=try receivedFileCheck(directory:directory,captures:&captures,peer:peer)
+        let outbox=directory.appendingPathComponent("fixture-outbox")
+        let link=try BlipSendPayload.textPayload("https://example.test/local-fixture",outbox:outbox)
+        defer { link.discard() }
+        guard BlipWebLink.read(link.files[0].path)?.host == "example.test" else { throw BlipReceiverError.message("Clipboard link fixture did not round trip") }
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        let address = "example.com/?mydrive-check=win0445"
+        clipboard.setString(address, forType: .string)
+        let implicitLink = try BlipSendPayload.clipboard(clipboard, outbox: outbox)
+        defer { implicitLink.discard() }
+        guard implicitLink.files.first?.pathExtension == "url",
+              implicitLink.files.first.flatMap({ BlipWebLink.read($0.path)?.absoluteString }) == "https://" + address else {
+            throw BlipReceiverError.message("A copied web address without its scheme did not round trip")
+        }
+        for text in ["notes.txt", "/Users/Shared/report.txt", "user@example.com/path", "file://example.com/path"] {
+            let plain = try BlipSendPayload.textPayload(text, outbox: outbox)
+            defer { plain.discard() }
+            guard plain.files.first?.pathExtension == "txt" else {
+                throw BlipReceiverError.message("Non-web clipboard text was converted to a shortcut")
+            }
+        }
+        let batch = try BlipSendPayload.textPayload("https://example.test/one\nhttps://example.test/two", outbox: outbox)
+        defer { batch.discard() }
+        guard batch.files.compactMap({ BlipWebLink.read($0.path)?.path }) == ["/one", "/two"] else {
+            throw BlipReceiverError.message("Multiple clipboard links did not round trip")
+        }
+        let multiline=try BlipSendPayload.textPayload("https://example.test/\nSecond line",outbox:outbox)
+        defer { multiline.discard() }
+        guard multiline.files[0].pathExtension == "txt" else { throw BlipReceiverError.message("Multiline text was converted to a shortcut") }
+        BlipSendPayload.forFiles(multiline.files).discard()
+        guard FileManager.default.fileExists(atPath:multiline.files[0].path) else { throw BlipReceiverError.message("Cancelling lost an original file") }
+        multiline.discard()
+        guard !FileManager.default.fileExists(atPath:multiline.files[0].path) else { throw BlipReceiverError.message("Cancelled staging file was retained") }
+        let childState=AppState();childState.snapshot=fixtureSnapshot(folderCount:1)
+        childState.syncBrowse=SyncBrowseState(folderId:"demo-0",label:"Demo folder",path:"project",result:BrowseResult(from:["entries":[]]))
+        childState.view = .syncFiles
+        render(PopupRootView().environmentObject(childState),height:PopupMetrics.maxHeight,to:directory.appendingPathComponent("subfolder-browser.png"));captures.append("subfolder-browser.png")
+        childState.shareBrowsedSubfolder()
+        guard childState.shareFolderPath=="/tmp/demo/0/project" else {throw BlipReceiverError.message("Subfolder sharing selected the wrong root")}
+        render(PopupRootView().environmentObject(childState),height:PopupMetrics.maxHeight,to:directory.appendingPathComponent("subfolder-share.png"));captures.append("subfolder-share.png")
+        return received
     }
 
     @MainActor private static func checkFieldEditShortcuts() throws {
