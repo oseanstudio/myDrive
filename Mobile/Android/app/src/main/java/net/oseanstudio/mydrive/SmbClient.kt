@@ -14,7 +14,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.nio.file.Files
 import java.util.EnumSet
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -44,18 +43,13 @@ class SmbClient(private val context: Context, private val passwordFor: (String)-
     }
     suspend fun download(device: Device,entry: RemoteEntry,progress: (Long,Long)->Unit): File = session(device){share ->
         require(!entry.directory&&!entry.linked){"Choose a regular file."}
-        val dir=File(context.filesDir,"received").apply{mkdirs()}
-        // A unique transfer directory keeps repeated filenames and previous downloads intact.
-        val transferDir=File(dir,UUID.randomUUID().toString()).apply{mkdirs()}
-        val target=File(transferDir,RemotePath.name(entry.name));val temporary=File(transferDir,".partial")
-        try {
+        receiveFile(File(context.filesDir, "received"), entry.name) { output ->
             share.openFile(wire(device,entry.path),EnumSet.of(AccessMask.GENERIC_READ),EnumSet.noneOf(FileAttributes::class.java),SMB2ShareAccess.ALL,SMB2CreateDisposition.FILE_OPEN,EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)).use{remote ->
                 val total=remote.length;var done=0L;val buffer=ByteArray(128*1024)
-                temporary.outputStream().use{output -> while(true){currentCoroutineContext().ensureActive();val count=remote.read(buffer,done);if(count<0)break;if(count==0){check(done==total){"Server ended the download early."};break};output.write(buffer,0,count);done+=count;progress(done,total)};output.flush()}
+                while(true){currentCoroutineContext().ensureActive();val count=remote.read(buffer,done);if(count<0)break;if(count==0){check(done==total){"Server ended the download early."};break};output.write(buffer,0,count);done+=count;progress(done,total)}
                 check(done==total){"The server returned an incomplete file."}
             }
-            Files.move(temporary.toPath(),target.toPath());target
-        } finally {if(temporary.exists())temporary.delete()}
+        }
     }
     suspend fun upload(device: Device,path: String,name: String,source: Uri,progress:(Long,Long)->Unit)=session(device){share ->
         val final=wire(device,RemotePath.child(path,name));val temporary=wire(device,RemotePath.child(path,".mydrive-${UUID.randomUUID()}.partial"))

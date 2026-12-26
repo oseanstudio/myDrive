@@ -68,7 +68,25 @@ class DriveModel(app: Application): AndroidViewModel(app) {
     fun operation(action: suspend (SmbClient,Device)->Unit){val d=active?:return;if(loading)return;loading=true;viewModelScope.launch{try{action(SmbClient(getApplication()),d);entries=SmbClient(getApplication()).list(d,path)}catch(e: Exception){error=TransferService.friendly(e)}finally{loading=false}}}
     fun upload(){val d=active?:return;val ctx=getApplication<Application>();try{selected.forEach{uri->TransferService.start(ctx,d,path,displayName(ctx,uri),uri)};selected=emptyList();tab=2}catch(e: Exception){error=e.message}}
     fun loadReceived(){val uri=store.receivedTree?:return;viewModelScope.launch{try{received=withContext(Dispatchers.IO){androidx.documentfile.provider.DocumentFile.fromTreeUri(getApplication(),Uri.parse(uri))?.listFiles()?.filter{it.isFile}.orEmpty()}}catch(e: Exception){error="The selected received folder is unavailable. Choose it again."}}}
-    fun importReceived(document: androidx.documentfile.provider.DocumentFile){viewModelScope.launch{try{val ctx=getApplication<Application>();val target=withContext(Dispatchers.IO){val dir=File(ctx.filesDir,"received/${java.util.UUID.randomUUID()}").apply{mkdirs()};val final=File(dir,RemotePath.name(document.name?:"File"));val partial=File(dir,".partial");try{ctx.contentResolver.openInputStream(document.uri).use{input->requireNotNull(input);partial.outputStream().use{output->input.copyTo(output,128*1024)}};java.nio.file.Files.move(partial.toPath(),final.toPath());final}finally{if(partial.exists())partial.delete()}};Transfers.update(ctx,Transfer(name=target.name,device="Blip received folder",direction="Incoming",state="Imported",localPath=target.absolutePath));tab=2}catch(e: Exception){error="The received file could not be imported. Wait until Blip finishes receiving it, then try again."}}}
+    fun importReceived(document: androidx.documentfile.provider.DocumentFile) {
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val target = withContext(Dispatchers.IO) {
+                    receiveFile(File(ctx.filesDir, "received"), document.name ?: "File") { output ->
+                        requireNotNull(ctx.contentResolver.openInputStream(document.uri)).use { input ->
+                            input.copyTo(output, 128 * 1024)
+                        }
+                    }
+                }
+                Transfers.update(ctx, Transfer(name = target.name, device = "Blip received folder",
+                    direction = "Incoming", state = "Imported", localPath = target.absolutePath))
+                tab = 2
+            } catch (e: Exception) {
+                error = "The received file could not be imported. Wait until Blip finishes receiving it, then try again."
+            }
+        }
+    }
     fun importDevices(uri: Uri){viewModelScope.launch{try{check(readable);val text=withContext(Dispatchers.IO){getApplication<Application>().contentResolver.openInputStream(uri)!!.bufferedReader().use{reader->val text=StringBuilder();val chars=CharArray(4096);while(true){val count=reader.read(chars);if(count<0)break;require(text.length+count<=262144){"Connection file is too large."};text.append(chars,0,count)};text.toString()}};val a=JSONObject(text).getJSONArray("devices");require(a.length()<=100);val added=(0 until a.length()).map{Device.imported(a.getJSONObject(it))};added.forEach{require(it.host.isNotBlank()&&it.port in 1..65535);RemotePath.server(it.host);RemotePath.name(it.share);RemotePath.clean(it.root)};val merged=(devices+added).distinctBy{it.host.lowercase()+":"+it.port+"/"+it.share+"/"+it.root};store.save(merged);devices=merged}catch(e: Exception){error="Connection file could not be imported. Existing devices were kept."}}}
 }
 fun displayName(context: Context,uri: Uri): String = context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}?:"File"
