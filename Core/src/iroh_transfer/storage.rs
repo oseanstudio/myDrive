@@ -183,7 +183,7 @@ pub(super) fn stage(
     validate(&manifest)?;
     let offer = Offer {
         signature: sk.sign(&serde_json::to_vec(&manifest)?),
-        manifest,
+        manifest: Arc::new(manifest),
     };
     ensure!(
         serde_json::to_vec(&offer)?.len() < MAX_HEADER,

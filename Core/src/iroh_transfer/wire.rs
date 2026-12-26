@@ -11,7 +11,18 @@ const WAIT: Duration = Duration::from_secs(45);
 enum Request {
     Ping,
     Withdraw(String),
-    Offer(Offer),
+    // Legacy receivers ignore the extra field. Legacy senders omit it and
+    // must receive only the original reply variants.
+    Offer {
+        manifest: Arc<Manifest>,
+        signature: Signature,
+        #[serde(default)]
+        watch: bool,
+    },
+    Check {
+        id: String,
+        signature: Signature,
+    },
 }
 #[derive(Serialize, Deserialize)]
 enum Reply {
@@ -21,6 +32,10 @@ enum Reply {
     Receive(Vec<u64>),
     Stored,
     Delivered(Signature),
+    Watching,
+    Known,
+    Held,
+    NeedOffer,
 }
 async fn write(stream: &mut SendStream, msg: &impl Serialize) -> Result<()> {
     let bytes = serde_json::to_vec(msg)?;
@@ -157,6 +172,7 @@ impl Node {
             return;
         }
         let node = self.clone();
+        let withdrawing = s.jobs[&id].withdraw;
         tokio::spawn(async move {
             let _ = node.dispatch(&id).await;
             let mut s = node.state.lock().await;
@@ -170,6 +186,9 @@ impl Node {
                 }
             }
             s.active.remove(&id);
+            if !withdrawing && s.jobs[&id].withdraw {
+                node.start_dispatch(&mut s, id);
+            }
         });
     }
     async fn connect(&self, to: &str) -> Result<Connection> {
@@ -205,6 +224,7 @@ impl Node {
                     } else {
                         job.change("Cancelled");
                         self.persist(job)?;
+                        self.changes.send_replace(());
                         self.clean(job);
                         Reply::Declined
                     }
@@ -212,7 +232,33 @@ impl Node {
                     Reply::Declined
                 }
             }
-            Request::Offer(offer) => {
+            Request::Check { id, signature } => {
+                let offer = {
+                    let s = self.state.lock().await;
+                    ensure!(!s.blocked.contains(&id), "Transfer needs recovery");
+                    s.jobs
+                        .get(&id)
+                        .filter(|j| {
+                            j.checked_by.as_ref() == Some(&remote) && j.offer.signature == signature
+                        })
+                        .map(|j| j.offer.clone())
+                };
+                if let Some(offer) = offer {
+                    self.respond(&offer, &remote, true, &mut tx, &mut rx)
+                        .await?
+                } else {
+                    Reply::NeedOffer
+                }
+            }
+            Request::Offer {
+                manifest,
+                signature,
+                watch,
+            } => {
+                let offer = Offer {
+                    manifest,
+                    signature,
+                };
                 let m = &offer.manifest;
                 storage::validate(m)?;
                 let id = m.id.clone();
@@ -250,37 +296,87 @@ impl Node {
                     self.persist(&job)?;
                     s.jobs.insert(id.clone(), job);
                 }
-                let job = &s.jobs[&id];
+                let job = s.jobs.get_mut(&id).unwrap();
                 ensure!(job.offer.signature == offer.signature);
-                if let Some(sig) = job.receipt {
-                    Reply::Delivered(sig)
-                } else if job.status == "Cancelled" {
-                    Reply::Declined
-                } else if job.role == Role::Relay
-                    && (job.status == "Stored" || job.status == "Active" && job.via.is_some())
-                {
-                    Reply::Stored
-                } else if job.status != "Pending" || !s.active.insert(id.clone()) {
-                    Reply::Wait
-                } else {
-                    s.jobs.get_mut(&id).unwrap().change("Active");
-                    drop(s);
-                    let result = self.download(&offer, &mut tx, &mut rx, &remote).await;
-                    let mut s = self.state.lock().await;
-                    s.active.remove(&id);
-                    if let Some(j) = s.jobs.get_mut(&id) {
-                        if j.status == "Active" {
-                            j.change("Pending");
-                        }
-                    }
-                    result?
+                if watch {
+                    job.checked_by = Some(remote.clone());
                 }
+                drop(s);
+                self.respond(&offer, &remote, watch, &mut tx, &mut rx)
+                    .await?
             }
         };
         write(&mut tx, &reply).await?;
         tx.finish()?;
         let _ = timeout(WAIT, tx.stopped()).await;
         Ok(())
+    }
+    async fn respond(
+        &self,
+        offer: &Offer,
+        remote: &str,
+        watch: bool,
+        tx: &mut SendStream,
+        rx: &mut RecvStream,
+    ) -> Result<Reply> {
+        let m = &offer.manifest;
+        let id = m.id.clone();
+        let mut changes = self.changes.subscribe();
+        let mut s = self.state.lock().await;
+        ensure!(self.incoming_allowed(&s.settings, m, remote));
+        if watch && s.jobs[&id].status == "Invited" {
+            // Leave slots free for withdrawals, new offers and other peers.
+            let Ok(_slot) = self.waiting.try_acquire() else {
+                return Ok(Reply::Known);
+            };
+            drop(s);
+            write(tx, &Reply::Watching).await?;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                s = self.state.lock().await;
+                ensure!(self.incoming_allowed(&s.settings, m, remote));
+                if s.jobs[&id].status != "Invited" {
+                    break;
+                }
+                drop(s);
+                tokio::select! {
+                    _ = tokio::time::sleep_until(deadline) => return Ok(Reply::Known),
+                    _ = tx.stopped() => return Err(anyhow!("Invitation closed")),
+                    _ = changes.changed() => {}
+                }
+            }
+        }
+        let job = &s.jobs[&id];
+        let reply = if let Some(sig) = job.receipt {
+            Reply::Delivered(sig)
+        } else if job.status == "Cancelled" {
+            Reply::Declined
+        } else if job.role == Role::Relay
+            && (job.status == "Stored" || job.status == "Active" && job.via.is_some())
+        {
+            Reply::Stored
+        } else if job.status != "Pending" || !s.active.insert(id.clone()) {
+            Reply::Wait
+        } else {
+            s.jobs.get_mut(&id).unwrap().change("Active");
+            drop(s);
+            let result = self.download(offer, tx, rx, remote).await;
+            let mut s = self.state.lock().await;
+            s.active.remove(&id);
+            if let Some(j) = s.jobs.get_mut(&id) {
+                if j.status == "Active" {
+                    j.change("Pending");
+                }
+            }
+            if matches!(result, Ok(Reply::Stored)) && s.dispatcher_started {
+                self.start_dispatch(&mut s, id);
+            }
+            result?
+        };
+        Ok(match reply {
+            Reply::Stored if watch => Reply::Held,
+            other => other,
+        })
     }
     async fn download(
         &self,
@@ -468,16 +564,83 @@ impl Node {
                 self.persist(j)?;
                 return Ok(());
             }
-            if write(&mut tx, &Request::Offer(job.offer.clone()))
-                .await
-                .is_err()
-            {
+            let compact = job.acknowledged_by.as_ref() == Some(&target);
+            let req = if compact {
+                Request::Check {
+                    id: id.to_string(),
+                    signature: job.offer.signature,
+                }
+            } else {
+                Request::Offer {
+                    manifest: job.offer.manifest.clone(),
+                    signature: job.offer.signature,
+                    watch: true,
+                }
+            };
+            if write(&mut tx, &req).await.is_err() {
                 continue;
             }
             let Ok(Ok(mut reply)) = timeout(Duration::from_secs(10), read::<Reply>(&mut rx)).await
             else {
+                if compact {
+                    self.state
+                        .lock()
+                        .await
+                        .jobs
+                        .get_mut(id)
+                        .unwrap()
+                        .acknowledged_by = None;
+                    return Ok(());
+                }
                 continue;
             };
+            if compact && matches!(reply, Reply::NeedOffer) {
+                self.state
+                    .lock()
+                    .await
+                    .jobs
+                    .get_mut(id)
+                    .unwrap()
+                    .acknowledged_by = None;
+                return Ok(());
+            }
+            if &target == to && matches!(reply, Reply::Watching | Reply::Known) {
+                let mut changes = self.changes.subscribe();
+                {
+                    let mut s = self.state.lock().await;
+                    let j = s.jobs.get_mut(id).unwrap();
+                    ensure!(!j.done());
+                    j.acknowledged_by = Some(target.clone());
+                    if j.role == Role::Send && j.status != "Invited" {
+                        j.change("Invited");
+                        self.persist(j)?;
+                    }
+                }
+                if matches!(reply, Reply::Known) {
+                    return Ok(());
+                }
+                let response = read::<Reply>(&mut rx);
+                tokio::pin!(response);
+                loop {
+                    {
+                        let s = self.state.lock().await;
+                        ensure!(!s.jobs[id].done() && s.settings.peers.contains_key(to));
+                        if job.role == Role::Relay {
+                            ensure!(
+                                s.settings.host
+                                    && s.settings.peers.contains_key(&job.offer.manifest.from)
+                            );
+                        }
+                    }
+                    tokio::select! {
+                        r=&mut response=>{reply=r?;break;}
+                        _=changes.changed()=>{}
+                    }
+                }
+                if matches!(reply, Reply::Known) {
+                    return Ok(());
+                }
+            }
             self.state
                 .lock()
                 .await
@@ -549,7 +712,10 @@ impl Node {
                     self.persist(j)?;
                     self.clean(j);
                 }
-                Reply::Stored if &target != to => {
+                Reply::Stored | Reply::Held if &target != to => {
+                    if matches!(reply, Reply::Held) {
+                        j.acknowledged_by = Some(target.clone());
+                    }
                     if j.via.is_none() {
                         j.via = Some(target);
                         j.change("Paused");
@@ -573,6 +739,48 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_check_omits_names_and_legacy_offers_do_not_enable_watching() {
+        let id = "a".repeat(32);
+        let key = SecretKey::from_bytes(&[3; 32]);
+        let manifest = Arc::new(Manifest {
+            id: id.clone(),
+            from: peer(key.public()),
+            to: "destination".into(),
+            entries: (0..2500)
+                .map(|i| Entry {
+                    name: format!("private-image-{i}"),
+                    size: 4,
+                    dir: false,
+                    hash: [153; 32],
+                })
+                .collect(),
+        });
+        let signature = key.sign(&serde_json::to_vec(&manifest).unwrap());
+        let legacy = json!({"Offer":Offer{manifest:manifest.clone(),signature}});
+        assert!(matches!(
+            serde_json::from_value::<Request>(legacy).unwrap(),
+            Request::Offer { watch: false, .. }
+        ));
+        let message = serde_json::to_value(Request::Offer {
+            manifest,
+            signature,
+            watch: true,
+        })
+        .unwrap();
+        let previous: Offer = serde_json::from_value(message["Offer"].clone()).unwrap();
+        assert_eq!(previous.signature, signature);
+        let check = serde_json::to_string(&Request::Check { id, signature }).unwrap();
+        assert!(!check.contains("private-image"));
+        assert!(check.len() < 512);
+        assert!(check.len() * 1000 < message.to_string().len());
+        println!(
+            "offer={} check={} bytes",
+            message.to_string().len() + 4,
+            check.len() + 4
+        );
+    }
 
     #[tokio::test]
     async fn connections_favor_the_first_reachable_route_with_a_bounded_wait() {

@@ -63,7 +63,7 @@ struct Manifest {
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Offer {
-    manifest: Manifest,
+    manifest: Arc<Manifest>,
     signature: Signature,
 }
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -87,6 +87,13 @@ struct Job {
     withdraw: bool,
     #[serde(skip)]
     progress: u64,
+    // A compact check is valid only for an offer acknowledged in this session.
+    #[serde(skip)]
+    checked_by: Option<String>,
+    #[serde(skip)]
+    acknowledged_by: Option<String>,
+    #[serde(skip)]
+    summary: std::sync::OnceLock<(u64, Vec<String>)>,
 }
 impl Job {
     fn new(offer: Offer, role: Role, status: &str) -> Self {
@@ -100,6 +107,9 @@ impl Job {
             via: None,
             withdraw: false,
             progress: 0,
+            checked_by: None,
+            acknowledged_by: None,
+            summary: Default::default(),
         }
     }
     fn change(&mut self, status: &str) {
@@ -109,18 +119,26 @@ impl Job {
     fn done(&self) -> bool {
         matches!(self.status.as_str(), "Completed" | "Cancelled")
     }
+    fn summary(&self) -> &(u64, Vec<String>) {
+        self.summary.get_or_init(|| {
+            let mut total = 0;
+            let mut names = Vec::new();
+            for e in &self.offer.manifest.entries {
+                total += e.size;
+                if !e.name.contains('/') {
+                    names.push(e.name.clone());
+                }
+            }
+            (total, names)
+        })
+    }
     fn total(&self) -> u64 {
-        self.offer.manifest.entries.iter().map(|e| e.size).sum()
+        self.summary().0
     }
     fn view(&self) -> Value {
         let m = &self.offer.manifest;
         let incoming = self.role == Role::Receive;
-        let names: Vec<_> = m
-            .entries
-            .iter()
-            .filter(|e| !e.name.contains('/'))
-            .map(|e| &e.name)
-            .collect();
+        let names = &self.summary().1;
         let link = |n: &str| {
             let s = n.to_ascii_lowercase();
             s.ends_with(".url") || s.ends_with(".webloc")
@@ -174,6 +192,8 @@ pub(crate) struct Node {
     root: PathBuf,
     downloads: PathBuf,
     state: Arc<Mutex<State>>,
+    changes: tokio::sync::watch::Sender<()>,
+    waiting: Arc<tokio::sync::Semaphore>,
 }
 impl Node {
     pub(crate) async fn close(&self) {
@@ -270,6 +290,8 @@ impl Node {
                 root,
                 downloads,
                 state: Arc::new(Mutex::new(state)),
+                changes: tokio::sync::watch::channel(()).0,
+                waiting: Arc::new(tokio::sync::Semaphore::new(12)),
             },
             lock,
         ))
@@ -322,7 +344,7 @@ impl Node {
                 jobs.sort_by_key(|j| std::cmp::Reverse(j.updated));
                 let entries:Vec<_>=jobs.into_iter().take(100).map(|j|{
                     let m=&j.offer.manifest;
-                    let names:Vec<_>=m.entries.iter().filter(|e|!e.name.contains('/')).map(|e|e.name.as_str()).collect();
+                    let names=&j.summary().1;
                     let detail=match j.status.as_str(){
                         "Paused"=>format!("Stored on {} until the destination confirms receipt",j.via.as_ref().and_then(|k|s.settings.peers.get(k)).map(String::as_str).unwrap_or("a trusted relay")),
                         "Pending"=>"Waiting for the other device".into(),
@@ -420,6 +442,7 @@ impl Node {
                 }
                 save(&self.root.join("peers"), &config)?;
                 s.settings = config;
+                self.changes.send_replace(());
                 Ok(json!({"ok":true}))
             }
             "send" => {
@@ -472,6 +495,7 @@ impl Node {
                 if job.done() {
                     self.clean(job);
                 }
+                self.changes.send_replace(());
                 if (job.withdraw || action == "retry") && s.dispatcher_started {
                     self.start_dispatch(&mut s, id.clone());
                 }

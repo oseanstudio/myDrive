@@ -9,26 +9,28 @@ async fn damaged_history_does_not_block_unrelated_jobs_or_reset_identity() -> Re
     let other = SecretKey::from_bytes(&[8; 32]).public();
     let src = tmp.path().join("file");
     fs::write(&src, "original")?;
-    node.command(json!({"action":"pair","id":other.to_string(),"name":"Test"})).await?;
-    node.command(json!({"action":"send","peer":peer(other),"paths":[src]})).await?;
+    node.command(json!({"action":"pair","id":other.to_string(),"name":"Test"}))
+        .await?;
+    node.command(json!({"action":"send","peer":peer(other),"paths":[src]}))
+        .await?;
     let identity = node.me.clone();
     node.close().await;
-    drop((node,lock));
+    drop((node, lock));
     let bad = root.join("a".repeat(32));
     fs::create_dir(&bad)?;
     fs::write(bad.join("record"), b"{")?;
     fs::write(bad.join("0"), b"do not remove")?;
-    let (node,lock) = Node::open(root.clone(),out.clone()).await?;
-    assert_eq!(identity,node.me);
-    let snapshot=node.command(json!({"action":"poll"})).await?;
-    assert_eq!(snapshot["transfers"].as_array().unwrap().len(),1);
-    assert_eq!(snapshot["recovery_count"],1);
+    let (node, lock) = Node::open(root.clone(), out.clone()).await?;
+    assert_eq!(identity, node.me);
+    let snapshot = node.command(json!({"action":"poll"})).await?;
+    assert_eq!(snapshot["transfers"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["recovery_count"], 1);
     assert_eq!(fs::read(bad.join("0"))?, b"do not remove");
-    assert_eq!(fs::read(bad.join("record"))?,b"{");
+    assert_eq!(fs::read(bad.join("record"))?, b"{");
     node.close().await;
-    drop((node,lock));
-    fs::write(root.join("peers"),b"{")?;
-    assert!(Node::open(root,out).await.is_err());
+    drop((node, lock));
+    fs::write(root.join("peers"), b"{")?;
+    assert!(Node::open(root, out).await.is_err());
     Ok(())
 }
 
@@ -100,7 +102,7 @@ fn staged_files_are_immutable_and_downloads_do_not_overwrite() -> Result<()> {
         peer(SecretKey::from_bytes(&[2; 32]).public()),
         &key,
     )?;
-    let mut m = job.offer.manifest;
+    let mut m = (*job.offer.manifest).clone();
     let from = endpoint(&m.from)?;
     from.verify(&serde_json::to_vec(&m)?, &job.offer.signature)
         .unwrap();
