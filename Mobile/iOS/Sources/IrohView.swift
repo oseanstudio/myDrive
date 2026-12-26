@@ -35,10 +35,12 @@ private struct IrohResponse: Decodable {
 
 private actor MobileIroh {
     static let shared = MobileIroh()
+    private var sessionReady = false
     func call(_ action: String, _ args: [String: Any] = [:]) throws -> IrohResponse {
         var fields = args
         fields["action"] = action
-        if action == "poll" {
+        if action == "stop" { sessionReady = false }
+        if action == "poll" && !sessionReady {
             var folder = URL.applicationSupportDirectory.appending(path: "Iroh", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -57,6 +59,7 @@ private actor MobileIroh {
             guard result.ok else {
                 throw NSError(domain: "Iroh", code: 1, userInfo: [NSLocalizedDescriptionKey: result.error ?? "Iroh request failed"])
             }
+            if action == "poll" { sessionReady = true }
             return result
         }
     }

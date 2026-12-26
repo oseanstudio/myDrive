@@ -131,7 +131,22 @@ class MainActivity: ComponentActivity() {
             if(url!=null&&model.store.autoOpenLinks)runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,url))}.onFailure{model.error="The received link could not open. Open the downloaded file from Transfers."}
         }}
     }
-    fun sendBlip(){try{BlipSharing.send(context,model.selected,model.sharedText);Transfers.update(context,Transfer(name=if(model.selected.size==1)displayName(context,model.selected[0])else if(model.selected.isNotEmpty())"${model.selected.size} files" else "Shared link",device="Blip account",direction="Outgoing",state="Handed to Blip"));model.selected=emptyList();model.sharedText=null;model.tab=2}catch(e: Exception){model.error=e.message}}
+    fun sendBlip(linkOnly: String? = null) {
+        val files = if (linkOnly == null) model.selected else emptyList()
+        try {
+            BlipSharing.send(context, files, linkOnly ?: model.sharedText)
+            val name = when (files.size) {
+                0 -> "Shared link"
+                1 -> displayName(context, files[0])
+                else -> "${files.size} files"
+            }
+            Transfers.update(context, Transfer(name = name, device = "Blip account",
+                direction = "Outgoing", state = "Handed to Blip"))
+            if (linkOnly == null) model.selected = emptyList()
+            model.sharedText = null
+            model.tab = 2
+        } catch (e: Exception) { model.error = e.message }
+    }
     if(add) {
         DeviceEditor(editing,model.error,onDismiss={add=false;model.error=null},onSave={d,p->model.error=null;model.save(d,p);if(model.error==null)add=false},onRemove={d->model.remove(d);add=false})
         return
@@ -156,7 +171,7 @@ class MainActivity: ComponentActivity() {
     }
 
     if(settings){var enabled by remember{mutableStateOf(model.store.autoOpenLinks)};AlertDialog(onDismissRequest={settings=false},title={Text("Settings")},text={Column{Row(verticalAlignment=Alignment.CenterVertically){Text("Open received web links",Modifier.weight(1f));Switch(checked=enabled,onCheckedChange={enabled=it;model.store.autoOpenLinks=it})};Text("Applies to completed myDrive downloads. Blip manages its own receiving preferences.",style=MaterialTheme.typography.bodySmall);Text("myDrive 0.4.0 mobile preview\nSMB via SMBJ 0.15.0 (Apache 2.0)",Modifier.padding(top=16.dp),style=MaterialTheme.typography.bodySmall)}},confirmButton={TextButton(onClick={settings=false}){Text("Done")}})}
-    if(link){var text by remember{mutableStateOf(model.sharedText.orEmpty())};AlertDialog(onDismissRequest={link=false},title={Text("Send a link with Blip")},text={OutlinedTextField(value=text,onValueChange={text=it},label={Text("Link or text")})},confirmButton={TextButton(onClick={model.sharedText=text;link=false;sendBlip()},enabled=text.isNotBlank()){Text("Choose Blip")}},dismissButton={TextButton(onClick={link=false}){Text("Cancel")}})}
+    if(link){var text by remember{mutableStateOf(model.sharedText.orEmpty())};AlertDialog(onDismissRequest={link=false},title={Text("Send a link with Blip")},text={OutlinedTextField(value=text,onValueChange={text=it},label={Text("Link or text")})},confirmButton={TextButton(onClick={link=false;sendBlip(linkOnly = text)},enabled=text.isNotBlank()){Text("Choose Blip")}},dismissButton={TextButton(onClick={link=false}){Text("Cancel")}})}
     command?.let{(action,entry)->var name by remember(action,entry){mutableStateOf(entry?.name.orEmpty())};AlertDialog(onDismissRequest={command=null},title={Text(action)},text={if(action=="Delete")Text("Delete ${entry!!.name} from ${model.active!!.name}? Folders must be empty.")else OutlinedTextField(value=name,onValueChange={name=it},label={Text("Name")},singleLine=true)},confirmButton={TextButton(onClick={try{if(action!="Delete")RemotePath.name(name);model.operation{client,d->when(action){"New folder"->client.mkdir(d,RemotePath.child(model.path,name));"Rename"->client.rename(d,entry!!.path,RemotePath.child(model.path,name));"Delete"->client.delete(d,entry!!)}};command=null}catch(e: Exception){model.error=e.message}}){Text(if(action=="Delete")"Delete" else "Save")}},dismissButton={TextButton(onClick={command=null}){Text("Cancel")}})}
     model.error?.let{message->AlertDialog(onDismissRequest={model.error=null},title={Text("myDrive")},text={Text(message)},confirmButton={TextButton(onClick={model.error=null}){Text("OK")}})}
 }

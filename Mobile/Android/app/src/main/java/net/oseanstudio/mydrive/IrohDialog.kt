@@ -142,14 +142,16 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
     }
     val devices = snapshot.rows("devices")
     fun username(action: String, device: JSONObject? = null) {
+        val query = handle
         runAction {
             if (action == "lookup") matches = emptyList()
             val verb = if (action == "pair") action else "username.$action"
-            val reply = context.iroh(verb, "handle" to handle,
+            val reply = context.iroh(verb, "handle" to query,
                 "name" to (device?.getString("name") ?: publishLabel),
                 "id" to (device?.getString("iroh_id") ?: ""))
             usernameStatus = when (action) {
                 "lookup" -> {
+                    if (query != handle) return@runAction
                     matches = reply.rows("devices")
                     if (matches.isEmpty()) "No other devices listed under this username." else "Choose a device you recognize."
                 }
