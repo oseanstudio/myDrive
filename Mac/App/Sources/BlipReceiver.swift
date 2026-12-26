@@ -43,51 +43,12 @@ struct BlipQueuedSend: Codable, Identifiable {
 
 /// Uses the same-user local socket served by the headless helper or an existing Blip session.
 @MainActor final class BlipReceiver: ObservableObject {
-    @Published private(set) var iroh = UserDefaults.standard.bool(forKey: "UseIroh")
+    let iroh: Bool
     @Published private(set) var irohID = ""
     @Published private(set) var irohRecovery = 0
     @Published private(set) var irohUsername = ""
     @Published private(set) var irohHost = false
     @Published private(set) var irohRelays: [String] = []
-    @Published private(set) var switching = false
-
-    func switchTransport() {
-        guard !switching, !sending, !signingIn, !preparingSend else { return }
-        guard !transfers.contains(where: { $0.status == "Active" }) else {
-            problem = "Finish the current transfer before switching."
-            return
-        }
-        switching = true
-        Task {
-            defer { switching = false }
-            task?.cancel()
-            await task?.value
-            task = nil
-            while refreshing { try? await Task.sleep(for: .milliseconds(50)) }
-            client.stop()
-            stopBackground()
-            await IrohEngine.shared.close()
-            directoryDelay?.cancel()
-            directoryGeneration &+= 1
-            directoryRecipients = []
-            session = ""; selfPeer = ""; account = ""; noticeSession = ""
-            peers = []; people = []; transfers = []; recentRecipients = []; recentOwner = ""
-            relayReceived = [:]; relayQueued = []; relayWaiting = 0
-            adapterAvailable = false; needsSignIn = false; backgroundFailure = nil
-            nextHostAttempt = .distantPast
-            iroh.toggle()
-            UserDefaults.standard.set(iroh, forKey: "UseIroh")
-            policy = BlipPolicy()
-            let file = root.appendingPathComponent(iroh ? "iroh-policy.json" : "link-policy.json")
-            if FileManager.default.fileExists(atPath: file.path) {
-                do { policy = try JSONDecoder().decode(BlipPolicy.self, from: Data(contentsOf: file)) }
-                catch { canSavePolicy = false; problem = "Could not read sender permissions." }
-            }
-            state = iroh ? "Starting Iroh..." : "Connecting to Blip..."
-            start()
-        }
-    }
-
     func clearIrohTrust(_ peer: BlipPeer) {
         guard iroh else { return }
         var updated = policy
@@ -147,7 +108,7 @@ struct BlipQueuedSend: Codable, Identifiable {
     private var claims: BlipClaims?
     private var canSavePolicy = true
     private var refreshing = false
-    private let client = BlipMacClient()
+    let client: BlipMacClient
     private var adapterAvailable = false
     private var receiveReady = false
     private var nextReceiveSetup = Date.distantPast
@@ -196,7 +157,7 @@ struct BlipQueuedSend: Codable, Identifiable {
     func send(_ payload: BlipSendPayload, to peer: BlipPeer) {
         guard !sending, connected, (recipients + people + directoryRecipients).contains(where: { $0.peer == peer.peer }) else {
             payload.discard()
-            reportSend("This device is unavailable. Refresh the Blip tab before sending.")
+            reportSend("This device is unavailable. Refresh the device list before sending.")
             return
         }
         let sender = selfPeer
@@ -212,12 +173,12 @@ struct BlipQueuedSend: Codable, Identifiable {
                     payload.discard()
                     sendMessage = nil
                 } else {
-                    _ = try await BlipMacClient.request("send", ["paths": paths, "peer": destination, "owner": sender])
+                    _ = try await self.client.request("send", ["paths": paths, "peer": destination, "owner": sender])
                     sendMessage = nil
                 }
                 await updateRecents("remember", owner: sender, peer: peer)
             } catch {
-                reportSend("Blip could not confirm the send. Refresh the Blip tab before retrying.")
+                reportSend("Send unconfirmed. Refresh the device list before retrying.")
             }
             await refresh()
         }
@@ -249,7 +210,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                 self.activeDirectoryGeneration = generation
                 defer { self.activeDirectoryGeneration = nil }
                 do {
-                    let value = try await BlipMacClient.request("search", ["text": query, "owner": owner])
+                    let value = try await self.client.request("search", ["text": query, "owner": owner])
                     guard self.isCurrentDirectoryLookup(generation, owner: owner) else { return }
                     let devices = try JSONDecoder().decode([BlipPeer].self,
                         from: JSONSerialization.data(withJSONObject: value.array("people") + value.array("devices")))
@@ -355,7 +316,7 @@ struct BlipQueuedSend: Codable, Identifiable {
     private func queueRelay(paths: [String], target: BlipPeer, owner: String) async throws -> Bool {
         if iroh { return false }
         guard receiveReady, sameAccount(target.peer, account), isTrusted(target, for: \.files) else { return false }
-        let snapshot = try await BlipMacClient.request("poll", ["owner": owner])
+        let snapshot = try await self.client.request("poll", ["owner": owner])
         let status = snapshot.dict("status")
         guard status.bool("authenticated"), status.str("user_id") + ":" + status.str("device_id") == owner else { return false }
         let devices = snapshot["devices"] as? [JSON] ?? []
@@ -403,10 +364,10 @@ struct BlipQueuedSend: Codable, Identifiable {
         let id = command.str("id")
         switch command.str("action") {
         case "accept":
-            _ = try await BlipMacClient.request("accept", ["id": id, "owner": owner])
+            _ = try await self.client.request("accept", ["id": id, "owner": owner])
         case "send":
             guard let paths = command["paths"] as? [String] else { return }
-            _ = try await BlipMacClient.request("send", ["paths": paths, "peer": command.str("peer"), "owner": owner, "id": id])
+            _ = try await self.client.request("send", ["paths": paths, "peer": command.str("peer"), "owner": owner, "id": id])
         case "deliver":
             guard let transport = rawTransfers.first(where: { $0.id == id && $0.direction == "Incoming" && $0.confirmed }),
                   sameAccount(transport.peer, account), let paths = command["paths"] as? [String] else { return }
@@ -433,13 +394,16 @@ struct BlipQueuedSend: Codable, Identifiable {
         default: break
         }
     }
-    init(root: URL = Paths.dataDir.appendingPathComponent("Blip", isDirectory: true)) {
+    init(root: URL = Paths.dataDir.appendingPathComponent("Blip", isDirectory: true), iroh: Bool = false) {
+        self.iroh = iroh
+        client = BlipMacClient(iroh: iroh)
         self.root=root
+        if iroh { state = "Starting Iroh..." }
         do {
             let file = root.appendingPathComponent(iroh ? "iroh-policy.json" : "link-policy.json")
             if FileManager.default.fileExists(atPath:file.path) { policy = try JSONDecoder().decode(BlipPolicy.self, from: Data(contentsOf:file)) }
-            claims = try BlipClaims(root.appendingPathComponent("link-claims.json"))
-            contacts=try BlipContactStore(root.appendingPathComponent("sender-catalog.json"))
+            claims = try BlipClaims(root.appendingPathComponent(iroh ? "iroh-claims.json" : "link-claims.json"))
+            if !iroh { contacts=try BlipContactStore(root.appendingPathComponent("sender-catalog.json")) }
         } catch { canSavePolicy = false; problem = "Saved Blip policy or history is unavailable. Its data has been kept." }
     }
     func start() {
@@ -514,12 +478,12 @@ struct BlipQueuedSend: Codable, Identifiable {
     func prepareSend(_ action: @escaping () -> Void, onUnavailable: @escaping () -> Void = {}) {
         guard !sending, !preparingSend else { onUnavailable(); return }
         if connected && adapterAvailable { action(); return }
-        if backgroundEnabled, !adapterAvailable, !triedSendSetup {
+        if !iroh, backgroundEnabled, !adapterAvailable, !triedSendSetup {
             triedSendSetup = true
             downloadRequested = true
         }
         preparingSend = true
-        reportSend("Connecting to Blip…")
+        reportSend(iroh ? "Starting Iroh..." : "Connecting to Blip...")
         if !adapterAvailable && backgroundProcess == nil { nextHostAttempt = .distantPast }
         Task {
             defer { preparingSend = false }
@@ -593,7 +557,7 @@ struct BlipQueuedSend: Codable, Identifiable {
             }
         }
         try Task.checkCancellation()
-        return try await BlipMacClient.request("standby-manage", input)
+        return try await self.client.request("standby-manage", input)
     }
 
     private func updateStandby(_ identity: String) async throws {
@@ -603,7 +567,7 @@ struct BlipQueuedSend: Codable, Identifiable {
         }
         guard Date() >= nextStandbyAttempt else { return }
         if try startStandbyIfNeeded() { return }
-        let reply = try await BlipMacClient.request("standby", ["primary": identity, "approved": Array(policy.files)])
+        let reply = try await self.client.request("standby", ["primary": identity, "approved": Array(policy.files)])
         let count = Int(reply.int64("waiting"))
         if count != standbyWaiting { standbyWaiting = count }
     }
@@ -711,7 +675,7 @@ struct BlipQueuedSend: Codable, Identifiable {
             if managed, !status.bool("receive_policy_verified"), Date() >= nextReceiveSetup {
                 nextReceiveSetup = Date().addingTimeInterval(30)
                 do {
-                    _ = try await BlipMacClient.request("configure-receive", [:])
+                    _ = try await self.client.request("configure-receive", [:])
                     receiveSetupProblem = nil
                 } catch { receiveSetupProblem = error.localizedDescription }
             }
@@ -722,7 +686,7 @@ struct BlipQueuedSend: Codable, Identifiable {
             if status["current_device_named"] as? Bool != true, Date() >= nextNamePublish,
                let name = Host.current().localizedName, !name.isEmpty {
                 nextNamePublish = Date().addingTimeInterval(5 * 60)
-                let result = try? await BlipMacClient.request("publish-name", ["owner": identity, "name": name])
+                let result = try? await self.client.request("publish-name", ["owner": identity, "name": name])
                 if result != nil && status["current_device_named"] as? Bool == nil { nextNamePublish = .distantFuture }
             }
             var receiveProblem = receiveSetupProblem
@@ -808,7 +772,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                     if !claims.contains(mark), Date() >= (nextReceiveAttempt[transfer.id] ?? .distantPast) {
                         receiving.insert(transfer.id)
                         do {
-                            let result = try await BlipMacClient.request("accept", ["id": transfer.id, "owner": identity])
+                            let result = try await self.client.request("accept", ["id": transfer.id, "owner": identity])
                             if result.str("phase") == "receiving_confirmed", policy.allowsClipboard(transfer, account: account) {
                                 clipboardPending[transfer.id] = transfer.peer
                             }
@@ -883,7 +847,7 @@ struct BlipQueuedSend: Codable, Identifiable {
         Task {
             defer { signingIn = false }
             do {
-                _ = try await BlipMacClient.request(verifying ? "verify" : "login", ["text": value])
+                _ = try await self.client.request(verifying ? "verify" : "login", ["text": value])
                 registrationCodeSent = !verifying
                 await refresh()
             } catch { problem = "Blip could not confirm sign-in. Check the email or code and try again." }
@@ -1025,7 +989,7 @@ struct BlipQueuedSend: Codable, Identifiable {
               BlipPolicy.exactPeer(transfer.peer), receiving.insert(transfer.id).inserted else { return }
         Task {
             do {
-                _ = try await BlipMacClient.request("accept-manual", ["id": transfer.id, "owner": owner])
+                _ = try await self.client.request("accept-manual", ["id": transfer.id, "owner": owner])
                 try claims?.claim(owner + ":accept:" + transfer.id)
                 await refresh()
             } catch {
@@ -1054,7 +1018,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                     if selfPeer == owner { relayQueued.removeAll { $0.id == id } }
                     nextRelayDiscovery = .distantPast
                 } else {
-                    _ = try await BlipMacClient.request("cancel", ["id": id, "owner": owner])
+                    _ = try await self.client.request("cancel", ["id": id, "owner": owner])
                 }
                 await refresh()
             } catch {
@@ -1070,7 +1034,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                   !folder.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
                   try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
                   FileManager.default.isWritableFile(atPath: folder.path) else {
-                throw BlipReceiverError.message("Choose a writable folder for Blip downloads.")
+                throw BlipReceiverError.message("Choose a writable folder for downloads.")
             }
         }
         let defaultPath = BlipMacPaths.defaultReceivedDirectory.path
@@ -1086,7 +1050,11 @@ struct BlipQueuedSend: Codable, Identifiable {
             settings.previousBlipDownloadDirectories = previous
             settings.blipDownloadDirectory = selectedPath
         }
-        customDownloadDirectory = selectedPath
+        reloadDownloadDirectory()
+    }
+
+    func reloadDownloadDirectory() {
+        customDownloadDirectory = PrefStore.shared.preferences.blipDownloadDirectory
         nextReceiveSetup = .distantPast
         nextRelayDiscovery = .distantPast
         receiveSetupProblem = nil
@@ -1101,10 +1069,10 @@ struct BlipQueuedSend: Codable, Identifiable {
             }
             guard try directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
                   NSWorkspace.shared.open(directory) else {
-                throw BlipReceiverError.message("The Blip download folder could not open.")
+                throw BlipReceiverError.message("The download folder could not open.")
             }
         } catch {
-            problem = "The Blip download folder could not open. Check the folder in Settings."
+            problem = "The download folder could not open. Check the folder in Settings."
         }
     }
 }

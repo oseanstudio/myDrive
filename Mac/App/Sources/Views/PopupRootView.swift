@@ -33,14 +33,14 @@ struct PopupRootView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         if let id = app.incomingBlipID {
-                            BlipReceiveNoticeView(receiver: app.blip, id: id, openTransfers: {
-                                app.view = .transfers
+                            BlipReceiveNoticeView(receiver: app.receiver(for: id), id: id, openTransfers: {
+                                app.view = app.tab(for: id)
                                 app.incomingBlipDetails = true
                             }, onDismiss: {
                                 app.incomingBlipID = nil
                                 app.incomingBlipDetails = false
-                            }, onActionError: { app.blip.problem = $0 },
-                            showingDetails: app.incomingBlipDetails && app.view == .transfers)
+                            }, onActionError: { app.receiver(for: id).problem = $0 },
+                            showingDetails: app.incomingBlipDetails && app.view == app.tab(for: id))
                         }
                         content
                     }
@@ -101,7 +101,8 @@ struct PopupRootView: View {
                     }
                     .font(.system(size: 12, weight: selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 9)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
                     .frame(height: 27)
                     .background(selected ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(Rectangle())
@@ -132,7 +133,7 @@ struct PopupRootView: View {
         case .connections: ConnectionsView()
         case .cloud: CloudDrivesView(model: app.cloud)
         case .activity: ActivityView()
-        case .transfers: BlipView(receiver: app.blip, incomingNoticeID: app.incomingBlipID)
+        case .iroh, .transfers: BlipView(receiver: app.selectedReceiver, incomingNoticeID: app.incomingBlipID).id(app.view)
         case .settings: SettingsView(fullWindow: fullWindow)
         }
     }
@@ -168,15 +169,15 @@ struct PopupRootView: View {
             .fixedSize()
             Spacer(minLength: 4)
             Button {
-                app.view = .transfers
-                app.blip.pasteAndSend()
+                app.view = app.transferTab
+                app.selectedReceiver.pasteAndSend()
             } label: {
                 Image(systemName: "clipboard").font(.system(size: 13)).frame(width: 24, height: 24)
-            }.buttonStyle(.plain).help("Paste and send with Blip").accessibilityLabel("Paste clipboard and send")
+            }.buttonStyle(.plain).help("Paste and send").accessibilityLabel("Paste clipboard and send")
             Menu {
                 Button("Sync a folder…") { app.dialog = .share }
-                Button("Send with Blip…") { app.view = .transfers; app.blip.chooseFilesToSend() }
-                Button("Paste and send…") { app.view = .transfers; app.blip.pasteAndSend() }
+                Button("Send files…") { app.view = app.transferTab; app.selectedReceiver.chooseFilesToSend() }
+                Button("Paste and send…") { app.view = app.transferTab; app.selectedReceiver.pasteAndSend() }
                 Divider()
                 Button("Send via AirDrop…", action: app.chooseAirDropFiles)
                 Button("Paste via AirDrop", action: app.pasteViaAirDrop)

@@ -95,7 +95,7 @@ struct BlipSendPayload {
         guard connected, !sending else { return }
         let owner = recipientOwner
         let picker = NSOpenPanel()
-        picker.title = "Send with Blip"
+        picker.title = iroh ? "Send with Iroh" : "Send with Blip"
         picker.message = "Send to \(recipientLabel(peer))"
         picker.prompt = "Choose"
         picker.canChooseFiles = true
@@ -142,7 +142,7 @@ struct BlipSendPayload {
 
     private func canChooseRecipient() -> Bool {
         guard connected, !sending, recipients.contains(where: { !isArchived($0) }) else {
-            reportSend("Connect to Blip and wait for a recipient device to appear in the Blip tab.")
+            reportSend(iroh ? "Pair a device in the Iroh tab first." : "Connect to Blip and wait for a recipient device to appear in the Blip tab.")
             return false
         }
         return true
@@ -153,7 +153,7 @@ struct BlipSendPayload {
         var choices = recipients.filter { !isArchived($0) }
         let owner = recipientOwner
         let picker = BlipRecipientPicker(labels: choices.map { recipientLabel($0) }, description: description,
-            availability: choices.map(\.online),
+            availability: choices.map(\.online), iroh: iroh,
             rename: { index in
                 guard self.recipientOwner == owner, let updated = self.rename(choices[index]) else { return nil }
                 choices[index] = updated
@@ -188,7 +188,7 @@ struct BlipSendPayload {
     private var choice: (row: Int, paste: Bool)?
     private let rename: ((Int) -> String?)?
 
-    init(labels: [String], description: String?, availability: [Bool?] = [], rename: ((Int) -> String?)? = nil) {
+    init(labels: [String], description: String?, availability: [Bool?] = [], iroh: Bool = false, rename: ((Int) -> String?)? = nil) {
         self.labels = labels
         self.availability = availability
         self.rename = rename
@@ -197,7 +197,7 @@ struct BlipSendPayload {
         window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: height),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
-        window.title = "Send with Blip"
+        window.title = iroh ? "Send with Iroh" : "Send with Blip"
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]

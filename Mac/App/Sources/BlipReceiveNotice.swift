@@ -21,7 +21,7 @@ private final class BlipNoticePanel: NSPanel {
 
 @MainActor final class BlipReceiveNotice {
     static let width: CGFloat = 324
-    private let receiver: BlipReceiver
+    private let receiverFor: (String) -> BlipReceiver
     private let panel = BlipNoticePanel(
         contentRect: NSRect(x: 0, y: 0, width: BlipReceiveNotice.width, height: 112),
         styleMask: [.borderless, .nonactivatingPanel],
@@ -37,8 +37,8 @@ private final class BlipNoticePanel: NSPanel {
     var appearance: NSAppearance? { didSet { panel.appearance = appearance } }
     var isShown: Bool { panel.isVisible }
 
-    init(receiver: BlipReceiver, openTransfers: @escaping (String) -> Void) {
-        self.receiver = receiver
+    init(receiverFor: @escaping (String) -> BlipReceiver, openTransfers: @escaping (String) -> Void) {
+        self.receiverFor = receiverFor
         self.openTransfers = openTransfers
         panel.title = "Incoming Blip transfer"
         panel.level = .statusBar
@@ -53,7 +53,7 @@ private final class BlipNoticePanel: NSPanel {
     }
 
     func canShow(_ id: String) -> Bool {
-        !dismissed.contains(id) && receiver.transfers.contains(where: { $0.id == id && !$0.revokedInvitation && $0.dismissed != true })
+        !dismissed.contains(id) && receiverFor(id).transfers.contains(where: { $0.id == id && !$0.revokedInvitation && $0.dismissed != true })
     }
 
     func show(_ id: String) {
@@ -64,6 +64,8 @@ private final class BlipNoticePanel: NSPanel {
         }
         waiting.removeAll { $0 == id || !canShow($0) }
         self.id = id
+        let receiver = receiverFor(id)
+        panel.title = receiver.iroh ? "Incoming Iroh transfer" : "Incoming Blip transfer"
         let view = BlipReceiveNoticeView(
             receiver: receiver, id: id,
             openTransfers: { [weak self] in self?.hideForInline(); self?.openTransfers(id) },
@@ -192,11 +194,11 @@ struct BlipReceiveNoticeView: View {
                         if transfer.pending && !receiver.receiving.contains(transfer.id) {
                             Button("Receive") { receiver.receive(transfer) }
                         }
-                        if !showingDetails { Button("Show in Blip", action: openTransfers) }
+                        if !showingDetails { Button(receiver.iroh ? "Show in Iroh" : "Show in Blip", action: openTransfers) }
                     }.controlSize(.small)
                 }
             } else {
-                Button(PopupViewKind.transfers.label, action: openTransfers)
+                Button(receiver.iroh ? "Iroh" : "Blip", action: openTransfers)
             }
         }
         .padding(receiver.transfers.contains(where: { $0.id == id && $0.confirmed }) ? 4 : 10)
@@ -243,9 +245,9 @@ struct BlipReceiveProgress: View {
             VStack(alignment: .leading, spacing: 3) {
                 if total > 0 {
                     ProgressView(value: Double(min(bytes, total)), total: Double(total))
-                        .accessibilityLabel("Incoming Blip transfer progress")
+                        .accessibilityLabel("Incoming transfer progress")
                 } else if moving && transfer.status != "Paused" {
-                    ProgressView().progressViewStyle(.linear).accessibilityLabel("Receiving Blip data")
+                    ProgressView().progressViewStyle(.linear).accessibilityLabel("Receiving data")
                 }
                 Text(transfer.byteLabel).font(.system(size: 11)).foregroundStyle(.secondary)
             }

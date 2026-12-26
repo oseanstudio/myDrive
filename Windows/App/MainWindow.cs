@@ -37,7 +37,7 @@ public sealed partial class MainWindow : Window
     private CancellationTokenSource? operation;
     private TrayIcon? tray;
     private bool busy,quitting,monitoring,storageReady;
-    private string currentView="transfers",currentPath="";
+    private string currentView="iroh",currentPath="";
     private Bookmark? currentBookmark;
     private ListView? filesList;
     private List<RemoteFile> currentFiles=new();
@@ -92,6 +92,7 @@ public sealed partial class MainWindow : Window
         root.RowDefinitions.Add(new(){Height=GridLength.Auto});root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});root.RowDefinitions.Add(new(){Height=GridLength.Auto});
         branding=new StackPanel{Orientation=Orientation.Horizontal,Spacing=12,Margin=new Thickness(20,22,12,22)};
         branding.Children.Add(new Image{Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory,"Assets","myDrive.png"))),Width=38,Height=38});branding.Children.Add(Text("myDrive",22,true));navigation.PaneHeader=branding;
+        navigation.MenuItems.Add(new NavigationViewItem{Content="Iroh",Icon=new SymbolIcon(Symbol.Link),Tag="iroh"});
         navigation.MenuItems.Add(new NavigationViewItem{Content=SendViewName,Icon=new SymbolIcon(Symbol.Send),Tag="transfers"});
         navigation.MenuItems.Add(new NavigationViewItem{Content=SyncViewName,Icon=new SymbolIcon(Symbol.Switch),Tag="sync"});
         navigation.MenuItems.Add(new NavigationViewItem{Content=StorageViewName,Icon=new SymbolIcon(Symbol.World),Tag="connections"});
@@ -104,7 +105,11 @@ public sealed partial class MainWindow : Window
         quickSyncPane.RowDefinitions.Add(new(){Height=GridLength.Auto});
         quickSyncPane.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         Grid.SetRow(quickSyncPane,2);content.Children.Add(quickSyncPane);navigation.Content=content;
-        navigation.SelectionChanged+=(sender,e)=>{if(busy)return;currentView=e.IsSettingsSelected?"settings":(e.SelectedItem as NavigationViewItem)?.Tag?.ToString()??"transfers";Render();if(!diagnosticMode&&currentView=="sync"&&Environment.TickCount64-lastSyncRefresh>=10_000)_=RefreshSyncthing();if(currentView=="transfers")_=RefreshBlip();if(currentView=="cloud")_=RefreshCloud();};
+        navigation.SelectionChanged += (_, e) =>
+        {
+            if (!busy && !selectingTab)
+                NavigateQuick(e.IsSettingsSelected ? "settings" : (e.SelectedItem as NavigationViewItem)?.Tag?.ToString() ?? "iroh");
+        };
         Grid.SetRow(navigation,1);root.Children.Add(navigation);
         BuildQuickHeader();root.Children.Add(quickHeader);
         var footer=new Grid{Padding=new Thickness(24,10,24,10),ColumnSpacing=10};footer.ColumnDefinitions.Add(new(){Width=GridLength.Auto});footer.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});footer.ColumnDefinitions.Add(new(){Width=GridLength.Auto});footer.Children.Add(ring);Grid.SetColumn(status,1);footer.Children.Add(status);Grid.SetColumn(cancel,2);footer.Children.Add(cancel);cancel.Click+=(_,_)=>operation?.Cancel();
@@ -134,7 +139,7 @@ public sealed partial class MainWindow : Window
         if (nativePickerDepth > 0 && !AppWindow.IsVisible) return;
         if (!AppWindow.IsVisible && !busy && modalDepth == 0)
         {
-            string target = syncFolderOffers.Length > 0 && incomingBlipTransfer == null ? "sync" : "transfers";
+            string target = incomingBlipTransfer == null ? "iroh" : noticeSession.Tab;
             if (currentView != target) NavigateQuick(target);
         }
         SetMode(true);
@@ -143,7 +148,7 @@ public sealed partial class MainWindow : Window
     {
         if (detachedDialog != null) { detachedDialog.Activate(); return; }
         if (nativePickerDepth > 0 && !AppWindow.IsVisible) return;
-        currentView = "transfers";
+        NavigateQuick(SelectedSession.Tab);
         SetMode(true);
     }
     private void SetMode(bool small, bool activate = true)
@@ -231,7 +236,7 @@ public sealed partial class MainWindow : Window
         if (AppWindow.Position.X != position.X || AppWindow.Position.Y != position.Y) AppWindow.Move(position);
         if (AppWindow.Size.Width != size.Width || AppWindow.Size.Height != size.Height) AppWindow.Resize(size);
     }
-    private async void Quit(){if(quitting)return;quitting=true;await DiscardPreparedUpdate();blipLinks?.ResetSession();await Task.WhenAll(blip.StopAsync(),SyncthingService.StopAsync());Close();Application.Current.Exit();}
+    private async void Quit(){if(quitting)return;quitting=true;await DiscardPreparedUpdate();blipSession.Links.ResetSession();irohSession.Links.ResetSession();await Task.WhenAll(blip.StopAsync(),standby.StopAsync(),iroh.Stop(),SyncthingService.StopAsync());Close();Application.Current.Exit();}
     private async Task Initialize()
     {
         try{bookmarks=await CoreBridge.Load();storageReady=true;var journal=Path.Combine(CoreBridge.DataDir,"activity.json");if(File.Exists(journal))try{activity=JsonSerializer.Deserialize<List<ActivityEntry>>(await File.ReadAllTextAsync(journal))??new();}catch{}status.Text="Ready · Credentials protected by Windows";RequestSmbCheck("periodic");Render();if(!diagnosticMode)_=RefreshSyncthing();}
@@ -252,7 +257,7 @@ public sealed partial class MainWindow : Window
         activity.Insert(0,entry);if(activity.Count>200)activity.RemoveRange(200,activity.Count-200);
         try{Directory.CreateDirectory(CoreBridge.DataDir);var p=Path.Combine(CoreBridge.DataDir,"activity.json");await File.WriteAllTextAsync(p+".tmp",JsonSerializer.Serialize(activity));File.Move(p+".tmp",p,true);}catch{}
     }
-    private void Render(){if(hiddenPageReleased)return;ResetSyncControls();syncOfferButton=null;UpdateQuickChrome();page.Children.Clear();if(currentView=="transfers")RenderBlip();else if(currentView=="sync-info")RenderSyncInfo();else if(currentView=="sync-attention")RenderSyncAttention();else if(currentView=="sync")RenderSyncthing();else if(currentView=="sync-files")RenderSyncFiles();else if(currentView=="activity")RenderActivity();else if(currentView=="settings")RenderSettings();else if(currentView=="cloud")RenderCloudDrives();else if(currentView=="files")RenderFiles();else RenderConnections();SizeQuickMenu();UpdateSmbView();UpdateBlipView();UpdateCloudTimer();}
+    private void Render(){if(hiddenPageReleased)return;ResetSyncControls();syncOfferButton=null;UpdateQuickChrome();page.Children.Clear();if(IsTransferView)RenderBlip();else if(currentView=="sync-info")RenderSyncInfo();else if(currentView=="sync-attention")RenderSyncAttention();else if(currentView=="sync")RenderSyncthing();else if(currentView=="sync-files")RenderSyncFiles();else if(currentView=="activity")RenderActivity();else if(currentView=="settings")RenderSettings();else if(currentView=="cloud")RenderCloudDrives();else if(currentView=="files")RenderFiles();else RenderConnections();SizeQuickMenu();UpdateSmbView();UpdateBlipView();UpdateCloudTimer();}
     private void Heading(string title,string subtitle){page.Children.Add(Text(title,compact?16:30,true));if(compact)return;var sub=Text(subtitle,14);sub.Foreground=Brush("TextFillColorSecondaryBrush");page.Children.Add(sub);}
     private void RenderConnections()
     {

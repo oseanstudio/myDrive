@@ -87,8 +87,21 @@ def received_path(item):
 class TransferView:
     LIVE = {"Created", "InviteRequested", "Invited", "Pending", "Active", "Paused", "ResumeRequested"}
 
+    @property
+    def is_iroh(self):
+        return getattr(self.blip, "iroh", False)
+
+    @property
+    def tab(self):
+        return "Iroh" if self.is_iroh else "Send"
+
+    @property
+    def lane(self):
+        return "iroh" if self.is_iroh else "blip"
+
     def __init__(self, app, page, blip):
         self.app, self.page, self.blip = app, page, blip
+        self.incoming_slot, self.incoming_content = app.incoming_slots[self.tab]
         self.snapshot = {}
         self.identity = ""
         self.permission_row = None
@@ -256,7 +269,8 @@ class TransferView:
             permissions = self.catalog(identity)
             status = snapshot["status"]
             auto_receive_ready = status.get("desktop_session") or status.get("native_auto_accept_disabled")
-            receipts = set(read_settings("blip-receipts.json", []))
+            receipt_file = "iroh-receipts.json" if self.is_iroh else "blip-receipts.json"
+            receipts = set(read_settings(receipt_file, []))
             urls, notices, copies = [], [], []
             account = identity.partition(":")[0]
             transfers = snapshot.get("transfers", [])
@@ -325,7 +339,7 @@ class TransferView:
                     # A transient error must leave the next fresh invitation eligible.
                     if result.get("phase") in {"receiving_confirmed", "already_receiving"}:
                         receipts.add(receipt("accept", transfer_id))
-                        save_settings("blip-receipts.json", sorted(receipts))
+                        save_settings(receipt_file, sorted(receipts))
                     if result.get("phase") == "receiving_confirmed" and permission.get("clipboard"):
                         self.clipboard_pending.add((transfer_id, peer))
                 key = (transfer_id, peer)
@@ -349,7 +363,7 @@ class TransferView:
                             receipts.add(destination)
                             urls.append(url)
                     if len(receipts) != before:
-                        save_settings("blip-receipts.json", sorted(receipts))
+                        save_settings(receipt_file, sorted(receipts))
             return snapshot, urls, notices, copies
 
         def arrived(result):
@@ -393,24 +407,12 @@ class TransferView:
                 self.error = message
                 self.needs_render = True
                 self.render_if_visible()
-        self.app.work("blip", "Refresh Blip", poll, arrived, quiet=quiet, on_error=failed)
+        self.app.work(self.lane, "Refresh Iroh" if self.is_iroh else "Refresh Blip", poll, arrived, quiet=quiet, on_error=failed)
 
     def render_if_visible(self):
         if (self.needs_render and self.app.main_window_visible()
-                and self.app.stack.get_visible_child_name() == "Send"):
+                and self.app.stack.get_visible_child_name() == self.tab):
             self.render()
-
-    def change_transport(self, enabled):
-        if any(t.get("status") == "Active" for t in self.snapshot.get("transfers", [])):
-            self.app.announce("Finish the current transfer before switching.")
-            return
-        def changed(_):
-            self.snapshot = {}
-            self.identity = ""
-            self.error = ""
-            self.render()
-            self.refresh(False)
-        self.app.work("blip", "Switch transport", lambda: self.blip.change_transport(enabled), changed, queue=True)
 
     def iroh_usernames(self):
         owner = self.owner(self.snapshot)
@@ -456,7 +458,7 @@ class TransferView:
                 if action != "lookup":
                     self.refresh(False)
 
-            self.app.work("blip", "", lambda: self.blip.iroh_request(verb, **fields),
+            self.app.work(self.lane, "", lambda: self.blip.iroh_request(verb, **fields),
                           finished, queue=True, on_error=status.set_text)
 
         def input_changed(_):
@@ -526,7 +528,7 @@ class TransferView:
                         peer = next(d["peer"] for d in snapshot["devices"] if d["iroh_id"] == args["id"])
                         rules.get(owner.partition(":")[0], {}).pop(peer, None)
                         save_settings("blip-permissions.json", rules)
-            self.app.work("blip", "Update Iroh devices", update, lambda _: self.refresh(False), queue=True)
+            self.app.work(self.lane, "Update Iroh devices", update, lambda _: self.refresh(False), queue=True)
         self.app.dialog("Iroh devices", "Save", [
             label("Exchange and verify IDs on both devices."), code, name, key, host,
             Gtk.Label(label="Trusted relays can read stored files. Pair all three devices and trust the same relay at both ends. Relays are tried in the order enabled.", wrap=True, max_width_chars=40),
@@ -543,19 +545,15 @@ class TransferView:
         identity = self.owner(self.snapshot)
         if self.error:
             self.page.append(Gtk.Label(label=self.error, xalign=0, wrap=True, max_width_chars=38))
-        if not self.app.fixture:
-            enabled = self.blip.iroh
+        if self.is_iroh and identity:
             modes = Gtk.Box(spacing=6)
-            if enabled and identity:
-                modes.append(button("Iroh devices", self.iroh_devices))
-                modes.append(button("Usernames", self.iroh_usernames))
-            modes.append(button("Use Blip" if enabled else "Use Iroh without an account",
-                                lambda: self.change_transport(not enabled)))
+            modes.append(button("Iroh devices", self.iroh_devices))
+            modes.append(button("Usernames", self.iroh_usernames))
             self.page.append(modes)
         if self.error and not getattr(self.blip, "iroh", False) and getattr(self.blip, "arguments", None) is None:
             self.page.append(button("Set up Blip…", self.set_up_blip))
         status = self.snapshot.get("status", {})
-        if status and not identity and not status.get("desktop_session"):
+        if not self.is_iroh and status and not identity and not status.get("desktop_session"):
             verifying = status.get("registration") == "CODE_SENT"
             self.page.append(button("Enter code…" if verifying else "Sign in to Blip…",
                                     lambda: self.sign_in(verifying)))
@@ -962,7 +960,7 @@ class TransferView:
         def failed(message):
             self.receive_errors[identifier] = message
             self.present_incoming(transfer, announce=True)
-        self.app.work("blip", "Receive transfer", lambda: self.blip.request("accept-manual", identifier),
+        self.app.work(self.lane, "Receive transfer", lambda: self.blip.request("accept-manual", identifier),
                       lambda _: self.refresh(), on_error=failed)
 
     def cancel_send(self, transfer, relay=False):
@@ -982,7 +980,7 @@ class TransferView:
                 self.next_relay_discovery = 0
                 return result
             return self.blip.request("cancel", owner, identifier)
-        self.app.work("blip", "Cancel send", cancel,
+        self.app.work(self.lane, "Cancel send", cancel,
                       lambda _: refresh(), on_error=lambda _: refresh())
 
     def receive_status_card(self, transfer, details=False, dismiss=False):
@@ -1019,7 +1017,7 @@ class TransferView:
         if active or has_error or status == "Cancelled" and (done or total):
             if total or active and status != "Paused":
                 progress = Gtk.ProgressBar()
-                progress.update_property([Gtk.AccessibleProperty.LABEL], ["Incoming Blip transfer progress"])
+                progress.update_property([Gtk.AccessibleProperty.LABEL], ["Incoming transfer progress"])
                 if total:
                     progress.set_fraction(min(1, done / total))
                 else:
@@ -1031,14 +1029,14 @@ class TransferView:
         if status == "Invited" and not has_error:
             panel.append(button("Receive", lambda: self.accept(transfer)))
         if not details and (has_error or problem):
-            panel.append(button("Show in Blip", lambda: self.open_incoming_details(transfer)))
+            panel.append(button("Show in Iroh" if self.is_iroh else "Show in Blip", lambda: self.open_incoming_details(transfer)))
         return panel
 
     def open_incoming_details(self, transfer):
         self.current_incoming = transfer
         self.incoming_details = True
         self.app.activate()
-        self.app.stack.set_visible_child_name("Send")
+        self.app.stack.set_visible_child_name(self.tab)
         self.present_incoming(transfer)
 
     def dismiss_incoming(self, identifier):
@@ -1047,8 +1045,8 @@ class TransferView:
             self.current_incoming = None
             self.incoming_details = False
             self.inline_preview_id = None
-            self.app.incoming_slot.set_visible(False)
-            self.app.incoming_content.set_child(None)
+            self.incoming_slot.set_visible(False)
+            self.incoming_content.set_child(None)
         if self.receive_window and self.receive_window[0] == identifier:
             self.receive_window[1].close()
 
@@ -1072,9 +1070,9 @@ class TransferView:
                     self.show_received(transfer, inline=True)
             else:
                 self.inline_preview_id = None
-                self.app.incoming_content.set_child(self.receive_status_card(transfer,
+                self.incoming_content.set_child(self.receive_status_card(transfer,
                     details=self.incoming_details, dismiss=True))
-                self.app.incoming_slot.set_visible(True)
+                self.incoming_slot.set_visible(True)
             return
         if not announce and not self.receive_window:
             return
@@ -1153,11 +1151,11 @@ class TransferView:
         if notice:
             notice.set_child(stage)
         else:
-            self.app.incoming_content.set_child(stage)
-            self.app.incoming_slot.set_visible(True)
+            self.incoming_content.set_child(stage)
+            self.incoming_slot.set_visible(True)
 
         def visible():
-            return notice.get_visible() if notice else self.app.incoming_content.get_child() is stage
+            return notice.get_visible() if notice else self.incoming_content.get_child() is stage
 
         def dismiss():
             if notice:
@@ -1397,10 +1395,10 @@ class TransferView:
         box.set_selection_mode(Gtk.SelectionMode.NONE)
         entries = list(devices.items())
         if not entries:
-            self.app.announce("No Blip recipient devices are available.")
+            self.app.announce("Pair a device in Iroh devices first." if self.is_iroh else "No Blip recipient devices are available.")
             cancelled()
             return
-        dialog = Gtk.Dialog(title="Send with Blip", transient_for=self.app.window, modal=True)
+        dialog = Gtk.Dialog(title="Send with Iroh" if self.is_iroh else "Send with Blip", transient_for=self.app.window, modal=True)
         dialog.set_default_size(344, -1)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         content = dialog.get_content_area()
@@ -1511,7 +1509,7 @@ class TransferView:
             self.next_poll = 0
             self.render()
 
-        self.app.work("blip", "Set up Blip", setup, done)
+        self.app.work(self.lane, "Set up Blip", setup, done)
 
     def sign_in(self, verifying):
         entry = Gtk.Entry(placeholder_text="Sign-in code" if verifying else "Email address",
@@ -1528,7 +1526,7 @@ class TransferView:
                 self.next_poll = 0
                 self.render()
 
-            self.app.work("blip", "Sign in to Blip" if verifying else "Send Blip sign-in code", register, done)
+            self.app.work(self.lane, "Sign in to Blip" if verifying else "Send Blip sign-in code", register, done)
 
         dialog = self.app.dialog("Sign in to Blip", "Sign in" if verifying else "Send code", [entry], accepted)
         dialog.set_default_response(Gtk.ResponseType.OK)
@@ -1561,7 +1559,7 @@ class TransferView:
             cancelled()
 
         background = self.app.preferences.get("blip_background", True)
-        self.app.work("blip", "Connect to Blip", lambda: self.blip.monitor(background), connected, on_error=failed)
+        self.app.work(self.lane, "Start Iroh" if self.is_iroh else "Connect to Blip", lambda: self.blip.monitor(background), connected, on_error=failed)
 
     def choose_files(self, folder=False, peer=None, owner=None):
         action = Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN
@@ -1588,7 +1586,7 @@ class TransferView:
         current = {**self.names(self.directory_recipients, self.catalog(sender)), **self.recipients()}
         if not sender or (expected_owner is not None and sender != expected_owner) or peer not in current:
             cancelled()
-            self.app.announce("Wait for the Blip device list to update, then choose the device again.")
+            self.app.announce("Wait for the device list to update, then choose the device again.")
             return
         def dispatch():
             fresh = self.blip.request("poll")
@@ -1598,7 +1596,7 @@ class TransferView:
             destinations = fresh.get("people", []) if person_destination(peer) else devices
             target = next((d for d in destinations if d.get("peer", "").lower() == peer), None)
             if identity != sender or not target:
-                raise RuntimeError("The selected Blip recipient is unavailable.")
+                raise RuntimeError("The selected recipient is unavailable.")
             approved = {p for p, rule in self.catalog(identity).items() if exact_peer(p) and rule.get("files")}
             if peer in approved and target.get("online") is False and target.get("can_relay") and peer.startswith(own + ":"):
                 relays = [d["peer"] for d in devices if d.get("can_relay") and d.get("online") is True
@@ -1619,11 +1617,11 @@ class TransferView:
             else:
                 self.update_recents("remember", sender, peer=peer, title=current[peer])
                 self.refresh()
-            self.app.record("Send with Blip", not error)
+            self.app.record("Send with Iroh" if self.is_iroh else "Send with Blip", not error)
 
         self.preparing_sends[peer] += 1
         self.render_recipient_rows()
-        self.app.work("blip", "Send with Blip", dispatch, lambda _: finished(), quiet=True, queue=True, on_error=finished)
+        self.app.work(self.lane, "Send with Iroh" if self.is_iroh else "Send with Blip", dispatch, lambda _: finished(), quiet=True, queue=True, on_error=finished)
 
     def paste(self, peer=None, owner=None):
         def got_text(clipboard, result):
@@ -1667,7 +1665,7 @@ class TransferView:
         if owner and identity != owner:
             return
         if not identity:
-            self.app.announce("Connect Blip before choosing sender permissions.")
+            self.app.announce("Wait for Iroh to start." if self.is_iroh else "Connect Blip before choosing sender permissions.")
             return
         saved = self.catalog(identity)
         devices = self.snapshot.get("devices", [])

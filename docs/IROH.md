@@ -4,12 +4,12 @@ Use myDrive on both ends. Each installation creates its own public device ID on 
 
 ## Pair and send
 
-1. On a computer, open the Blip tab and select **Use Iroh without an account**. On a phone, open **Devices** and select **Send and receive with Iroh**.
+1. On a computer, myDrive opens on **Iroh**, the first tab to the left of **Blip**. On a phone, open **Devices** and select **Send and receive with Iroh**.
 2. Open **Iroh devices** or **Pair a device**. Exchange IDs over a channel you trust. Verify the full IDs, add a local name for the other device, and save on both devices.
 3. Choose the actual destination. Send files, a folder on desktop, or a pasted link or text. A disconnected destination stays in the queue. Keep myDrive active on the phone until the transfer completes or shows **Stored on relay**.
 4. Select **Receive** on the destination. Desktop sender permissions let you enable automatic receipt, clipboard copy, or automatic opening of web links for individual devices. Phones can automatically receive and open approved web links while the Iroh view is active. Unapproved file transfers need a manual decision.
 
-Switching back to Blip pauses the desktop Iroh service and keeps the saved pairings. A computer in Blip mode cannot act as an Iroh relay. Official Blip clients and unrelated Iroh applications do not speak myDrive's transfer protocol.
+Switching tabs leaves both desktop receivers running. Existing transfers and configured relays continue in the background. Send to Iroh devices from **Iroh** and to Blip contacts from **Blip**. Official Blip clients and unrelated Iroh applications do not speak myDrive's transfer protocol.
 
 
 ## Usernames

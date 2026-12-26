@@ -10,9 +10,14 @@ public sealed partial class MainWindow
     private BlipIncomingCard? inlineBlipCard;
     private BlipTransfer? incomingBlipTransfer;
     private bool incomingBlipDetail;
+    private TransferSession? incomingSession;
+    private TransferSession noticeSession => incomingSession ?? SelectedSession;
+    private string NoticeCaption(string peer) => noticeSession == SelectedSession ? BlipPeerCaption(peer) :
+        BlipDeviceCaption(noticeSession.Snapshot?.Devices.FirstOrDefault(d => d.Peer == peer) ?? new BlipDevice { Peer = peer });
 
     private void BlipNoticeSettings()
     {
+        NavigateQuick(noticeSession.Tab);
         if (AppWindow.IsVisible) NavigateQuick("settings");
         else { currentView = "settings"; SetMode(true); }
         _ = ChooseLinkSenders();
@@ -32,11 +37,13 @@ public sealed partial class MainWindow
         });
     }
 
-    private void UpdateIncomingBlip(BlipTransfer transfer, bool announce)
+    private void UpdateIncomingBlip(BlipTransfer transfer, bool announce, TransferSession? source = null)
     {
+        if (!announce && source != null && source != noticeSession) return;
         if (quitting || dismissedIncomingBlips.Contains(transfer.Id) ||
             !announce && incomingBlipTransfer?.Id != transfer.Id) return;
         if (incomingBlipTransfer?.Id != transfer.Id) incomingBlipDetail = false;
+        incomingSession = source ?? SelectedSession;
         incomingBlipTransfer = transfer;
         if (AppWindow.IsVisible)
         {
@@ -45,7 +52,7 @@ public sealed partial class MainWindow
         }
         if (blipIncomingWindow == null)
         {
-            blipIncomingWindow = new BlipIncomingWindow(t => _ = ReceiveFromBlipNotice(t),
+            blipIncomingWindow = new BlipIncomingWindow(t => _ = ReceiveFromBlipNotice(t, noticeSession),
                 BlipNoticeSettings, TrayPopupAnchor, ShowIncomingInBlip);
             blipIncomingWindow.NoticeDismissed += id =>
             {
@@ -53,8 +60,8 @@ public sealed partial class MainWindow
                 if (incomingBlipTransfer?.Id == id) incomingBlipTransfer = null;
             };
         }
-        blipIncomingWindow.Update(transfer, BlipPeerCaption(transfer.Peer),
-            blipAutoAccepted.ContainsKey(transfer.Id), announce);
+        blipIncomingWindow.Update(transfer, NoticeCaption(transfer.Peer),
+            noticeSession.Accepted.ContainsKey(transfer.Id), announce, noticeSession.IsIroh);
     }
 
     private void UpdateInlineBlipVisibility()
@@ -68,7 +75,7 @@ public sealed partial class MainWindow
         blipIncomingWindow?.Stop();
         if (inlineBlipCard == null)
         {
-            inlineBlipCard = new BlipIncomingCard(() => hwnd, t => _ = ReceiveFromBlipNotice(t),
+            inlineBlipCard = new BlipIncomingCard(() => hwnd, t => _ = ReceiveFromBlipNotice(t, noticeSession),
                 ShowIncomingInBlip, BlipNoticeSettings, inline: true);
             inlineBlipCard.DismissRequested += () =>
             {
@@ -76,13 +83,13 @@ public sealed partial class MainWindow
                 incomingBlipTransfer = null;
                 incomingBlipDetail = false;
                 inlineBlipSlot.Visibility = Visibility.Collapsed;
-                if (currentView == "transfers") Render();
+                if (currentView == noticeSession.Tab) Render();
             };
             inlineBlipSlot.Child = new ScrollViewer { Content = inlineBlipCard,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 276 };
         }
-        inlineBlipCard.Update(transfer, BlipPeerCaption(transfer.Peer), blipAutoAccepted.ContainsKey(transfer.Id),
-            incomingBlipDetail && currentView == "transfers");
+        inlineBlipCard.Update(transfer, NoticeCaption(transfer.Peer), noticeSession.Accepted.ContainsKey(transfer.Id),
+            incomingBlipDetail && currentView == noticeSession.Tab, noticeSession.IsIroh);
         inlineBlipSlot.Visibility = Visibility.Visible;
     }
 
@@ -90,7 +97,7 @@ public sealed partial class MainWindow
     {
         incomingBlipTransfer = transfer;
         incomingBlipDetail = true;
-        NavigateQuick("transfers");
+        NavigateQuick(noticeSession.Tab);
         if (!AppWindow.IsVisible) OpenQuickMenu();
         UpdateInlineBlipVisibility();
     }

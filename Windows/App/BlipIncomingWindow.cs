@@ -77,10 +77,10 @@ internal sealed class BlipIncomingWindow : Window
             (transfer.ConfirmedComplete || transfer.HasError || transfer.Status == "Cancelled")) expiry.Start();
     }
 
-    public void Update(BlipTransfer transfer, string name, bool automatic, bool announce)
+    public void Update(BlipTransfer transfer, string name, bool automatic, bool announce, bool iroh = false)
     {
         if (dismissed.Contains(transfer.Id) || !announce && (!AppWindow.IsVisible || TransferId != transfer.Id)) return;
-        card.Update(transfer, name, automatic);
+        card.Update(transfer, name, automatic, iroh: iroh);
         string next = transfer.Id + ":" + transfer.Status + ":" + transfer.HasError;
         bool changed = signature != next;
         if (changed) { signature = next; UpdateExpiry(); }

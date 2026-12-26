@@ -41,44 +41,38 @@ public sealed partial class MainWindow
         }
         catch (Exception)
         {
-            blipFailure = "The standby receiver is unavailable. Queued transfers are kept.";
+            blipSession.Failure = "The standby receiver is unavailable. Queued transfers are kept.";
             retryStandby = Environment.TickCount64 + 15000;
         }
     }
-    private BlipLinkOpener? blipLinks;
-    private BlipLinkOpener LinkOpener => System.Threading.LazyInitializer.EnsureInitialized(ref blipLinks, () => new(Path.Combine(CoreBridge.DataDir, "Blip", "opened-links.json")));
-    private BlipSnapshot? blipSnapshot;
-    private string blipFailure = "", blipSignature = "";
-    private int blipRefreshing;
+    private BlipLinkOpener LinkOpener => SelectedSession.Links;
+    private BlipSnapshot? blipSnapshot { get => SelectedSession.Snapshot; set => SelectedSession.Snapshot = value; }
+    private string blipFailure { get => SelectedSession.Failure; set => SelectedSession.Failure = value; }
     private volatile bool blipViewVisible;
     private long nextDesktopBlipAttempt;
     private long nextBlipNamePublish;
-    private string blipNamingOwner = "";
     private readonly HashSet<string> cancellingBlipSends = new();
     private BlipSendingItem? preparingBlipSend;
-    private readonly BlipNoticeTracker blipNotices=new();
-    private readonly Dictionary<string, string> blipClipboardPending = new(StringComparer.OrdinalIgnoreCase);
-
-    private bool CanAutoCopy(BlipStatus status, BlipTransfer transfer)
+    private bool CanAutoCopy(TransferSession session, BlipStatus status, BlipTransfer transfer)
     {
         lock (blipPolicyGate)
-            return BlipTrustPolicy.Allowed(status, TransferPolicy.BlipAutoOpenAccount,
-                TransferPolicy.BlipAutoClipboardPeers, transfer);
+            return BlipTrustPolicy.Allowed(status, session.Policy.BlipAutoOpenAccount,
+                session.Policy.BlipAutoClipboardPeers, transfer);
     }
     private BlipSenderCatalog? blipSenderCatalog;
     private BlipSenderCatalog SenderCatalog=>System.Threading.LazyInitializer.EnsureInitialized(ref blipSenderCatalog,()=>new(Path.Combine(CoreBridge.DataDir,"Blip","sender-catalog.json")));
     private BlipIncomingWindow? blipIncomingWindow;
     private readonly object blipPolicyGate=new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> blipAutoAccepted = new();
+    private System.Collections.Concurrent.ConcurrentDictionary<string,byte> blipAutoAccepted => SelectedSession.Accepted;
     private BlipReceiveLedger? blipReceiveLedger;
     private BlipReceiveLedger ReceiveLedger => System.Threading.LazyInitializer.EnsureInitialized(ref blipReceiveLedger,()=>new(Path.Combine(CoreBridge.DataDir,"Blip","auto-receive-claims.json")));
-    private bool AllowedLinkSender(BlipTransfer transfer) {lock(blipPolicyGate){return blipSnapshot != null && BlipTrustPolicy.Allowed(blipSnapshot.Status,TransferPolicy.BlipAutoOpenAccount,TransferPolicy.BlipAutoOpenPeers,transfer);}}
-    private bool ShouldAutoReceive(BlipStatus status,BlipTransfer transfer) {lock(blipPolicyGate){return BlipTrustPolicy.AutoReceive(status,TransferPolicy.BlipAutoOpenAccount,TransferPolicy.BlipAutoOpenPeers,TransferPolicy.BlipAutoReceivePeers,transfer,TransferPolicy.BlipAutoOpenLinks);}}
+    private bool AllowedLinkSender(TransferSession session, BlipStatus status, BlipTransfer transfer) {lock(blipPolicyGate){return BlipTrustPolicy.Allowed(status,session.Policy.BlipAutoOpenAccount,session.Policy.BlipAutoOpenPeers,transfer);}}
+    private bool ShouldAutoReceive(TransferSession session, BlipStatus status,BlipTransfer transfer) {lock(blipPolicyGate){return BlipTrustPolicy.AutoReceive(status,session.Policy.BlipAutoOpenAccount,session.Policy.BlipAutoOpenPeers,session.Policy.BlipAutoReceivePeers,transfer,session.Policy.BlipAutoOpenLinks);}}
     private bool? blipFixtureRunning;
     private readonly Dictionary<string, string> blipSentNames = new();
     private bool BlipRunning => blipFixtureRunning ?? (IrohMode ? blipSnapshot != null : blip.IsRunning);
     private bool BlipDesktop => diagnosticMode ? blipSnapshot?.Status.DesktopSession == true : blip.UsesDesktopSession;
-    private void UpdateBlipView() => blipViewVisible = currentView == "transfers" && AppWindow.IsVisible;
+    private void UpdateBlipView() => blipViewVisible = IsTransferView && AppWindow.IsVisible;
     private void StartBlipRefresh()
     {
         if (!diagnosticMode) _ = LoadBlipDownloadSettings();
@@ -86,19 +80,20 @@ public sealed partial class MainWindow
         blipTimer = new System.Threading.Timer(async _ =>
         {
             if (diagnosticMode || quitting) return;
-            await RefreshBlip(false).ConfigureAwait(false);
+            await Task.WhenAll(RefreshTransport(irohSession, false), RefreshTransport(blipSession, false)).ConfigureAwait(false);
         }, null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
         Closed += (_, _) => {blipTimer?.Dispose();blipIncomingWindow?.Stop(); _ = standby.StopAsync(); _ = iroh.Stop();};
     }
-    private async Task RefreshBlip(bool fullSnapshot = true)
+    private Task RefreshBlip(bool fullSnapshot = true) => RefreshTransport(SelectedSession, fullSnapshot);
+    private async Task RefreshTransport(TransferSession session, bool fullSnapshot)
     {
-        if (!fullSnapshot && !IrohMode && !blip.IsRunning &&
+        if (!fullSnapshot && !session.IsIroh && !blip.IsRunning &&
             (!Preferences.Current.BlipAutoConnectDesktop || Environment.TickCount64 < Interlocked.Read(ref nextDesktopBlipAttempt))) return;
-        if (diagnosticMode || quitting || Interlocked.CompareExchange(ref blipRefreshing, 1, 0) != 0) return;
+        if (diagnosticMode || quitting || Interlocked.CompareExchange(ref session.Refreshing, 1, 0) != 0) return;
         try
         {
             // Attach to the already running app through local IPC; never sign in or start it here.
-            if (!IrohMode && !blip.IsRunning && Preferences.Current.BlipAutoConnectDesktop && !busy && modalDepth == 0
+            if (!session.IsIroh && !blip.IsRunning && Preferences.Current.BlipAutoConnectDesktop && !busy && modalDepth == 0
                 && Environment.TickCount64 >= Interlocked.Read(ref nextDesktopBlipAttempt) && blip.DesktopAvailable)
             {
                 Interlocked.Exchange(ref nextDesktopBlipAttempt, Environment.TickCount64 + 30_000);
@@ -107,15 +102,15 @@ public sealed partial class MainWindow
                     await blip.StartAsync(attachTimeout.Token).ConfigureAwait(false);
                 else
                     await blip.UseDesktopAsync(attachTimeout.Token).ConfigureAwait(false);
-                blipSnapshot = null; LinkOpener.ResetSession();
+                session.Snapshot = null; session.Links.ResetSession();
             }
-            if (IrohMode || blip.IsRunning)
+            if (session.IsIroh || blip.IsRunning)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                var freshSnapshot=IrohMode ? await iroh.Poll(blip.DownloadsDirectory, timeout.Token).ConfigureAwait(false) : await blip.PollAsync(timeout.Token).ConfigureAwait(false);
-                blipFailure="";
+                var freshSnapshot=session.IsIroh ? await iroh.Poll(blip.DownloadsDirectory, timeout.Token).ConfigureAwait(false) : await blip.PollAsync(timeout.Token).ConfigureAwait(false);
+                session.Failure="";
                 var owner = freshSnapshot.Status.UserId + ":" + freshSnapshot.Status.DeviceId;
-                if (blipNamingOwner != owner) { blipNamingOwner = owner; nextBlipNamePublish = 0; blipClipboardPending.Clear(); }
+                if (session.NamingOwner != owner) { session.NamingOwner = owner; nextBlipNamePublish = 0; session.ClipboardPending.Clear(); }
                 if (freshSnapshot.Status.Authenticated && freshSnapshot.Status.CurrentDeviceNamed != true &&
                     Environment.TickCount64 >= nextBlipNamePublish)
                 {
@@ -128,15 +123,15 @@ public sealed partial class MainWindow
                     }
                     catch (Exception error) when (error is IOException or OperationCanceledException or System.Text.Json.JsonException) { }
                 }
-                if (!IrohMode)
+                if (!session.IsIroh)
                 {
                     try { await UpdateRelay(freshSnapshot, timeout.Token).ConfigureAwait(false); }
-                    catch (Exception) { blipFailure = "A relay action needs attention. Stored files are kept."; }
+                    catch (Exception) { session.Failure = "A relay action needs attention. Stored files are kept."; }
                     freshSnapshot = freshSnapshot with { Transfers = freshSnapshot.Transfers
                         .Where(t => !IsRelayPacket(t) || !SameBlipAccount(t.Peer, freshSnapshot.Status.UserId))
                         .Concat(relayReceived.Values).ToList() };
                 }
-                if (blipSnapshot is { } prior && prior.Status.UserId == freshSnapshot.Status.UserId &&
+                if (session.Snapshot is { } prior && prior.Status.UserId == freshSnapshot.Status.UserId &&
                     prior.Status.DeviceId == freshSnapshot.Status.DeviceId)
                 {
                     ILookup<string, BlipTransfer>? known = null;
@@ -148,58 +143,58 @@ public sealed partial class MainWindow
                         if (transfer.ItemNames.Count == 0) transfer.ItemNames = before.ItemNames;
                     }
                 }
-                var approved=TransferPolicy.BlipAutoOpenAccount.Equals(freshSnapshot.Status.UserId,StringComparison.OrdinalIgnoreCase)?TransferPolicy.BlipAutoOpenPeers.Concat(TransferPolicy.BlipAutoReceivePeers).Concat(TransferPolicy.BlipAutoClipboardPeers):Array.Empty<string>();
-                blipSnapshot=IrohMode ? freshSnapshot : freshSnapshot with {Devices=SenderCatalog.Merge(freshSnapshot.Status,freshSnapshot.Devices,freshSnapshot.Transfers,approved)};
-                var snapshot=blipSnapshot;
-                var notices=blipNotices.Update(snapshot.Status,snapshot.Transfers);
+                var approved=session.Policy.BlipAutoOpenAccount.Equals(freshSnapshot.Status.UserId,StringComparison.OrdinalIgnoreCase)?session.Policy.BlipAutoOpenPeers.Concat(session.Policy.BlipAutoReceivePeers).Concat(session.Policy.BlipAutoClipboardPeers):Array.Empty<string>();
+                session.Snapshot=session.IsIroh ? freshSnapshot : freshSnapshot with {Devices=SenderCatalog.Merge(freshSnapshot.Status,freshSnapshot.Devices,freshSnapshot.Transfers,approved)};
+                var snapshot=session.Snapshot;
+                var notices=session.Notices.Update(snapshot.Status,snapshot.Transfers);
                 if (notices.Count > 0 || Volatile.Read(ref incomingBlipTransfer) != null) DispatcherQueue.TryEnqueue(()=>{
-                    foreach(var transfer in notices)UpdateIncomingBlip(transfer,true);
-                    if(snapshot.Transfers.FirstOrDefault(t=>t.Id==incomingBlipTransfer?.Id) is {} current)UpdateIncomingBlip(current,false);
+                    foreach(var transfer in notices)UpdateIncomingBlip(transfer,true,session);
+                    if(snapshot.Transfers.FirstOrDefault(t=>t.Id==incomingBlipTransfer?.Id) is {} current)UpdateIncomingBlip(current,false,session);
                 });
                 foreach (var transfer in snapshot.Transfers)
                 {
-                    if (!blipClipboardPending.TryGetValue(transfer.Id, out var acceptedPeer) ||
+                    if (!session.ClipboardPending.TryGetValue(transfer.Id, out var acceptedPeer) ||
                         !acceptedPeer.Equals(transfer.Peer, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (transfer.HasError || transfer.Status == "Cancelled" || !CanAutoCopy(snapshot.Status, transfer))
+                    if (transfer.HasError || transfer.Status == "Cancelled" || !CanAutoCopy(session, snapshot.Status, transfer))
                     {
-                        blipClipboardPending.Remove(transfer.Id);
+                        session.ClipboardPending.Remove(transfer.Id);
                         continue;
                     }
                     if (transfer.Direction != "Incoming" || !transfer.ConfirmedComplete || transfer.ReceivedItems.Count == 0) continue;
-                    blipClipboardPending.Remove(transfer.Id);
+                    session.ClipboardPending.Remove(transfer.Id);
                     DispatcherQueue.TryEnqueue(async () =>
                     {
                         try
                         {
                             await BlipReceivedActions.CopyAutomatically(transfer, () => !quitting &&
-                                owner.Equals(BlipOwner, StringComparison.OrdinalIgnoreCase) && CanAutoCopy(snapshot.Status, transfer), ResolveIncomingNotice);
+                                session.Snapshot?.Status is { } active && owner.Equals(active.UserId + ":" + active.DeviceId, StringComparison.OrdinalIgnoreCase) && CanAutoCopy(session, snapshot.Status, transfer), ResolveIncomingNotice);
                         }
                         catch (Exception error) { ShowIncomingFailure(transfer.Id, "Could not copy to clipboard. " + error.Message); }
                     });
                 }
                 var pending = snapshot.Transfers.Where(t=>t.AwaitingAcceptance).ToList();
-                foreach(var id in blipAutoAccepted.Keys.Where(id=>!pending.Any(t=>t.Id==id)))blipAutoAccepted.TryRemove(id,out _);
+                foreach(var id in session.Accepted.Keys.Where(id=>!pending.Any(t=>t.Id==id)))session.Accepted.TryRemove(id,out _);
                 foreach(var request in pending)
                     if ((snapshot.Status.DesktopSession || snapshot.Status.NativeAutoAcceptDisabled) &&
-                        ShouldAutoReceive(snapshot.Status,request) && !blipAutoAccepted.ContainsKey(request.Id) && ReceiveLedger.TryClaim(snapshot.Status.UserId,request.Id) && blipAutoAccepted.TryAdd(request.Id,0)) {
+                        ShouldAutoReceive(session, snapshot.Status,request) && !session.Accepted.ContainsKey(request.Id) && ReceiveLedger.TryClaim(snapshot.Status.UserId,request.Id) && session.Accepted.TryAdd(request.Id,0)) {
 
                         try
                         {
-                            if (await AcceptTransfer(request.Id,timeout.Token).ConfigureAwait(false) && CanAutoCopy(snapshot.Status, request))
-                                blipClipboardPending[request.Id] = request.Peer;
+                            if (await AcceptTransfer(session, request.Id,timeout.Token).ConfigureAwait(false) && CanAutoCopy(session, snapshot.Status, request))
+                                session.ClipboardPending[request.Id] = request.Peer;
                         }
                         catch(Exception error){
-                            blipAutoAccepted.TryRemove(request.Id,out _);
-                            blipFailure=error.Message;
-                            DispatcherQueue.TryEnqueue(()=>{UpdateIncomingBlip(request,true);ShowIncomingFailure(request.Id,error.Message);});
+                            session.Accepted.TryRemove(request.Id,out _);
+                            session.Failure=error.Message;
+                            DispatcherQueue.TryEnqueue(()=>{UpdateIncomingBlip(request,true,session);ShowIncomingFailure(request.Id,error.Message);});
                         }
                     }
                 var prefs = Preferences.Current;
-                var route = IrohMode ? null : prefs.BlipPhoneRoute;
+                var route = session.IsIroh ? null : prefs.BlipPhoneRoute;
                 bool forwarding = prefs.BlipPhoneHandoffEnabled && route?.Approved(snapshot.Status, prefs) == true;
-                await LinkOpener.ProcessAsync(snapshot.Status, snapshot.Transfers, prefs.BlipAutoOpenLinks,
-                    AllowedLinkSender, forwarding ? route : null, phoneHandoff, ResolveIncomingNotice).ConfigureAwait(false);
-                waitingPhoneLinks = 0;
+                await session.Links.ProcessAsync(snapshot.Status, snapshot.Transfers, prefs.BlipAutoOpenLinks,
+                    t => AllowedLinkSender(session, snapshot.Status, t), forwarding ? route : null, phoneHandoff, ResolveIncomingNotice).ConfigureAwait(false);
+                if (!session.IsIroh) waitingPhoneLinks = 0;
                 if (route != null && route.Owner.Equals(owner, StringComparison.OrdinalIgnoreCase))
                 {
                     try
@@ -210,78 +205,73 @@ public sealed partial class MainWindow
                                 await blip.SendAsync(route.Target, [path], timeout.Token, id, owner).ConfigureAwait(false);
                         }).ConfigureAwait(false);
                     }
-                    catch (Exception) { blipFailure = "Link handoff is waiting. Check Blip and the destination device."; }
+                    catch (Exception) { session.Failure = "Link handoff is waiting. Check Blip and the destination device."; }
                 }
-                if (!IrohMode) await UpdateStandby(snapshot.Status).ConfigureAwait(false);
-                if(LinkOpener.LastError.Length>0)blipFailure=LinkOpener.LastError;
+                if (!session.IsIroh) await UpdateStandby(snapshot.Status).ConfigureAwait(false);
+                if(session.Links.LastError.Length>0)session.Failure=session.Links.LastError;
             }
-            else blipFailure = blip.LastError;
+            else session.Failure = blip.LastError;
         }
         catch (Exception e)
         {
-            blipFailure = e.Message;
-            if (blip.UsesDesktopSession)
+            session.Failure = e.Message;
+            if (!session.IsIroh && blip.UsesDesktopSession)
             {
                 // Drop only our IPC attachment. A later attachment gets a fresh history baseline.
-                await blip.StopAsync().ConfigureAwait(false); blipSnapshot = null; LinkOpener.ResetSession();
+                await blip.StopAsync().ConfigureAwait(false); session.Snapshot = null; session.Links.ResetSession();
                 Interlocked.Exchange(ref nextDesktopBlipAttempt, Environment.TickCount64 + 30_000);
             }
         }
         finally
         {
-            Volatile.Write(ref blipRefreshing, 0);
-            if (blipViewVisible)
+            Volatile.Write(ref session.Refreshing, 0);
+            if (blipViewVisible && session == SelectedSession)
             {
-                var snapshot = blipSnapshot;
+                var snapshot = session.Snapshot;
                 string signature = System.Text.Json.JsonSerializer.Serialize(new {
-                    running = BlipRunning, blipFailure, status = snapshot?.Status, devices = snapshot?.Devices, people = snapshot?.People,
+                    running = BlipRunning, session.Failure, status = snapshot?.Status, devices = snapshot?.Devices, people = snapshot?.People,
                     transfers = snapshot?.Transfers.Where(t => t.IsLive || t.Direction == "Incoming" && t.HasError), blipRelayWaiting, blipRelayQueued, waitingPhoneLinks, standbyWaiting,
                 });
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (quitting || !blipViewVisible || modalDepth != 0 || signature == blipSignature) return;
+                    if (quitting || session != SelectedSession || !blipViewVisible || modalDepth != 0 || signature == session.Signature) return;
                     // A live roster update must not replace the field during email entry.
                     // The next background check redraws once the field loses focus.
                     if (recentOwner == BlipOwner && recipientInput?.FocusState is FocusState.Keyboard or FocusState.Pointer)
                         return;
-                    blipSignature = signature;
+                    session.Signature = signature;
                     Render();
                 });
             }
         }
     }
-    private async Task ReceiveFromBlipNotice(BlipTransfer transfer) {
-        if(diagnosticMode||!transfer.AwaitingAcceptance||!blipAutoAccepted.TryAdd(transfer.Id,0))return;
-        var account = blipSnapshot?.Status.UserId ?? "";
+    private async Task ReceiveFromBlipNotice(BlipTransfer transfer, TransferSession? source = null) {
+        var session = source ?? SelectedSession;
+        if(diagnosticMode||!transfer.AwaitingAcceptance||!session.Accepted.TryAdd(transfer.Id,0))return;
+        var account = session.Snapshot?.Status.UserId ?? "";
         ShowIncomingFailure(transfer.Id, null);
-        UpdateIncomingBlip(transfer,false);
-        try{using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));await AcceptTransfer(transfer.Id,timeout.Token,manual:true);ReceiveLedger.TryClaim(account,transfer.Id);}
-        catch(Exception error){blipAutoAccepted.TryRemove(transfer.Id,out _);ShowIncomingFailure(transfer.Id, error.Message);}
-        await RefreshBlip();
+        UpdateIncomingBlip(transfer,false,session);
+        try{using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));await AcceptTransfer(session, transfer.Id,timeout.Token,manual:true);ReceiveLedger.TryClaim(account,transfer.Id);}
+        catch(Exception error){session.Accepted.TryRemove(transfer.Id,out _);ShowIncomingFailure(transfer.Id, error.Message);}
+        await RefreshTransport(session, true);
     }
     private void RenderBlip()
     {
         if (!compact) Heading(IrohMode ? "Iroh" : SendViewName, "");
-        if (!diagnosticMode)
+        if (IrohMode)
         {
             var modes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            if (IrohMode)
-            {
-                modes.Children.Add(QuickButton("Iroh devices", () => _ = ManageIroh(), true));
-                modes.Children.Add(QuickButton("Usernames", () => _ = ManageIrohUsername()));
-            }
-            modes.Children.Add(QuickButton(IrohMode ? "Use Blip" : "Use Iroh without an account", () => _ = SwitchTransport()));
+            modes.Children.Add(QuickButton("Iroh devices", () => _ = ManageIroh(), true));
+            modes.Children.Add(QuickButton("Usernames", () => _ = ManageIrohUsername()));
             page.Children.Add(modes);
-            if (IrohMode)
-            {
-                if (iroh.Holding > 0) page.Children.Add(QuickText($"Holding for delivery: {iroh.Holding}", 12));
-                if (iroh.RecoveryCount > 0) page.Children.Add(QuickText("Some Iroh records could not be read. Restore them from backup and restart myDrive.", 12));
-                if (blipFailure.Length > 0) page.Children.Add(QuickText(blipFailure, 12));
-                if (blipSnapshot?.Devices.Count == 0) page.Children.Add(QuickText("Open Iroh devices to pair another computer.", 12));
-                RenderBlipRecipients();
-                AddLiveBlipTransfers("Incoming");
-                return;
-            }
+            if (iroh.Holding > 0) page.Children.Add(QuickText($"Holding for delivery: {iroh.Holding}", 12));
+            if (iroh.RecoveryCount > 0) page.Children.Add(QuickText("Some Iroh records could not be read. Restore them from backup and restart myDrive.", 12));
+            if (blipFailure.Length > 0) page.Children.Add(QuickText(blipFailure, 12));
+            else if (blipSnapshot == null) page.Children.Add(QuickText("Starting Iroh...", 12));
+            else if (blipSnapshot.Devices.Count == 0) page.Children.Add(QuickText("Open Iroh devices to pair another computer.", 12));
+            RenderBlipRecipients();
+            AddLiveBlipTransfers("Incoming");
+            return;
         }
         bool running = BlipRunning, signedIn = blipSnapshot?.Status.Authenticated == true;
         var label = running ? signedIn ? "Checking automatic receiving" : "Sign in to send or receive" : Preferences.Current.BlipAutoConnectDesktop ? "Preparing background Blip" : "Blip is disconnected";
@@ -314,6 +304,7 @@ public sealed partial class MainWindow
             .Where(transfer => transfer.Direction == "Outgoing" && transfer.IsLive && !IsRelayPacket(transfer))
             .Select(transfer => new BlipSendingItem(transfer, false));
         if (preparingBlipSend is { } preparing) live = live.Append(preparing);
+        if (IrohMode) return live.ToList();
         return live.Concat(blipRelayQueued.Select(item => new BlipSendingItem(new BlipTransfer
         {
             Id = item.id, Peer = item.peer, ItemNames = [item.label], Direction = "Outgoing", Status = "QueuedForRelay",
@@ -457,7 +448,7 @@ public sealed partial class MainWindow
         {
             cancellingBlipSends.Remove(transfer.Id);
             await RefreshBlip();
-            if (currentView == "transfers") Render();
+            if (IsTransferView) Render();
         }
     }
     private (ContentDialog Dialog, RadioButton Desktop) BlipConnectionDialog()
@@ -660,7 +651,7 @@ public sealed partial class MainWindow
     }
     private async Task PasteAndSendBlip() {
         if(busy||modalDepth>0||diagnosticMode)return;
-        if(blipSnapshot?.Status.Authenticated!=true){currentView="transfers";SetMode(true);Info("Connect Blip first","Open desktop Blip, then try Paste and send again.");return;}
+        if(blipSnapshot?.Status.Authenticated!=true){NavigateQuick(SelectedSession.Tab);SetMode(true);if(IrohMode)Info("Iroh is starting","Try again when Iroh is ready.");else Info("Connect Blip first","Open desktop Blip, then try Paste and send again.");return;}
         BlipClipboardPayload? payload=null;bool attempted=false;
         try {payload=await BlipClipboard.ReadAsync();await ShowBlipSend(payload.Paths,payload.Description,()=>attempted=true);}
         catch(Exception error){Error(error);}
@@ -681,7 +672,7 @@ public sealed partial class MainWindow
         var selected = QuickText(initialDescription ?? "", 12);
         selected.Visibility = paths.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         content.Children.Add(selected);
-        var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Send with Blip", Content = content,
+        var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = IrohMode ? "Send with Iroh" : "Send with Blip", Content = content,
             CloseButtonText = "Cancel" };
         BlipDevice? clickedPeer = null;
         bool pasteClipboard = false;
@@ -767,7 +758,7 @@ public sealed partial class MainWindow
         if (blipSnapshot?.Status.Authenticated != true ||
             !string.Equals(localPeer, blipSnapshot.Status.UserId + ":" + blipSnapshot.Status.DeviceId, StringComparison.OrdinalIgnoreCase))
         {
-            Info("Blip connection changed", "Open the device list again before sending.");
+            Info("Connection changed", "Open the device list again before sending.");
             return;
         }
         if (busy) return;
@@ -779,7 +770,7 @@ public sealed partial class MainWindow
         {
             await Run(IrohMode ? "Queue Iroh transfer" : "Queue Blip transfer", async token =>
             {
-                if (currentView == "transfers") RenderRecipientRows();
+                if (IsTransferView) RenderRecipientRows();
                 if (IrohMode || !await TryQueueRelay(peer, paths, token))
                 {
                     string id = IrohMode

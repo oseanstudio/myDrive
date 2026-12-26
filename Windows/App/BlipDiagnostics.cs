@@ -240,7 +240,7 @@ public sealed partial class MainWindow
         try
         {
             Directory.CreateDirectory(directory); await Task.Delay(700);
-            currentView = "transfers"; storageReady = true;
+            NavigateQuick("transfers"); storageReady = true;
             navigation.SelectedItem = navigation.MenuItems.OfType<Microsoft.UI.Xaml.Controls.NavigationViewItem>().First(i => i.Tag?.ToString() == "transfers");
             blipFixtureRunning = false; blipSnapshot = null; SetMode(true); await Task.Delay(200);
             var position = AppWindow.Position; var size = AppWindow.Size;

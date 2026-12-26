@@ -49,7 +49,7 @@ internal sealed class BlipIncomingCard : UserControl
         content.Children.Add(details);
         content.Children.Add(progress);
         content.Children.Add(bytes);
-        AutomationProperties.SetName(progress, "Incoming Blip transfer progress");
+        AutomationProperties.SetName(progress, "Incoming transfer progress");
         receive.Click += (_, _) => { if (Transfer is { } value) accept(value); };
         open.Click += (_, _) => { if (Transfer is { } value) show(value); };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
@@ -68,8 +68,9 @@ internal sealed class BlipIncomingCard : UserControl
         return button;
     }
 
-    public void Update(BlipTransfer transfer, string name, bool auto, bool detail = false)
+    public void Update(BlipTransfer transfer, string name, bool auto, bool detail = false, bool iroh = false)
     {
+        open.Content = iroh ? "Show in Iroh" : "Show in Blip";
         if (Transfer?.Id != transfer.Id || Transfer?.Status != transfer.Status || Transfer?.HasError != transfer.HasError)
             failure = null;
         Transfer = transfer;

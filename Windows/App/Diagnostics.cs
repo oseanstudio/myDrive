@@ -14,9 +14,15 @@ public sealed partial class MainWindow
         {
             using var process = System.Diagnostics.Process.GetCurrentProcess();
             var startupMs = (DateTime.UtcNow - process.StartTime.ToUniversalTime()).TotalMilliseconds;
-            if (currentView != "transfers" || quickTabs["transfers"].IsChecked != true ||
+            if (currentView != "iroh" || !IrohMode || quickTabs["iroh"].IsChecked != true ||
                 navigation.SelectedItem != navigation.MenuItems[0])
-                throw new IOException("The app must open to Blip by default.");
+                throw new IOException("The app must open to Iroh by default.");
+            NavigateQuick("transfers");
+            if (IrohMode || quickTabs["transfers"].IsChecked != true || navigation.SelectedItem != navigation.MenuItems[1])
+                throw new IOException("The Blip tab did not select Blip.");
+            NavigateQuick("iroh");
+            if (!IrohMode || quickTabs["iroh"].IsChecked != true || quickTabs["transfers"].IsChecked == true)
+                throw new IOException("Cannot return to Iroh.");
             if (!PopupInput.IsClick(new(100, 100), new(103, 104)) ||
                 PopupInput.IsClick(new(100, 100), new(140, 130)))
                 throw new IOException("An outside click and a file drag were not distinguished.");
@@ -41,11 +47,12 @@ public sealed partial class MainWindow
             idle.Stop();
             process.Refresh();
             var idleCpu = (process.TotalProcessorTime - cpu).TotalMilliseconds;
-            if (quickTabs.Keys.FirstOrDefault() != "transfers" ||
+            if (!quickTabs.Keys.Take(2).SequenceEqual(new[] { "iroh", "transfers" }) ||
+                quickTabs["iroh"].Content?.ToString() != "Iroh" ||
                 quickTabs["transfers"].Content?.ToString() != "Blip" ||
                 quickTabs["sync"].Content?.ToString() != "Syncthing" ||
                 quickTabs["sync"].IsChecked != true)
-                throw new IOException("The tabs must start with Blip and select Syncthing when its page opens.");
+                throw new IOException("The tabs must start with Iroh and Blip and select Syncthing when its page opens.");
             var list=syncFolderList??throw new IOException("The compact Sync list did not load.");
             double top=list.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0,0)).Y;
             double viewportHeight = list.ActualHeight;

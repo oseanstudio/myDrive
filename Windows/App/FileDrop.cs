@@ -14,7 +14,7 @@ public sealed partial class MainWindow
             var hover = new TrayFileHover(icon, () => !AppWindow.IsVisible && !busy && !quitting && modalDepth == 0 && nativePickerDepth == 0,
                 () =>
                 {
-                    NavigateQuick("transfers");
+                    NavigateQuick(SelectedSession.Tab);
                     SetMode(true, activate: false);
                 });
             Closed += (_, _) => hover.Dispose();
@@ -108,7 +108,7 @@ public sealed partial class MainWindow
         {
             choices.Children.Add(QuickButton(title, () => { selected = action; dialog.Hide(); }));
         }
-        Choose("Send with Blip", () => SendDroppedFiles(paths));
+        Choose(IrohMode ? "Send with Iroh" : "Send with Blip", () => SendDroppedFiles(paths));
         if (hasAirDrop) Choose("Send via AirDrop", () => { StartAirDropCompanion(paths); return Task.CompletedTask; });
         if (folderDrop)
         {
@@ -130,7 +130,7 @@ public sealed partial class MainWindow
         if (paths.Count == 0) { Info("Send with myDrive", "Choose an available file or folder."); return; }
         if (busy || modalDepth > 0) { Info("Send with myDrive", "Finish the current action, then try again."); return; }
         for (int attempt = 0; attempt < 40 && blipSnapshot?.Status.Authenticated != true &&
-             Volatile.Read(ref blipRefreshing) != 0; attempt++)
+             Volatile.Read(ref SelectedSession.Refreshing) != 0; attempt++)
             await Task.Delay(100);
         if (quitting || busy || modalDepth > 0) return;
         await SendDroppedFiles(paths);
@@ -138,12 +138,13 @@ public sealed partial class MainWindow
 
     private async Task SendDroppedFiles(List<string> paths)
     {
-        currentView = "transfers";
+        NavigateQuick(SelectedSession.Tab);
         Render();
         if (blipSnapshot?.Status.Authenticated != true) await RefreshBlip();
         if (blipSnapshot?.Status.Authenticated != true)
         {
-            Info("Connect Blip first", "Sign in to your Blip account to send the dropped items.");
+            if (IrohMode) Info("Iroh is starting", "Try again when Iroh is ready.");
+            else Info("Connect Blip first", "Sign in to your Blip account to send the dropped items.");
             return;
         }
         string description = paths.Count == 1 ? Path.GetFileName(paths[0]) : $"{paths.Count} items";

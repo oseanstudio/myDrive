@@ -2,30 +2,32 @@ import Foundation
 
 @MainActor final class BlipMacClient {
     struct Unavailable: Error {}
+    private let iroh: Bool
+    init(iroh: Bool) { self.iroh = iroh }
     private static let core = CoreBridge(environment: BlipMacPaths.environment)
     private var process: Process?
     private var input: FileHandle?
     private var output: FileHandle?
 
-    static func request(_ action: String, _ payload: JSON) async throws -> JSON {
-        if UserDefaults.standard.bool(forKey: "UseIroh") {
+    func request(_ action: String, _ payload: JSON) async throws -> JSON {
+        if iroh {
             var request = payload
             request["action"] = action
             let downloads = PrefStore.shared.preferences.blipDownloadDirectory ?? BlipMacPaths.defaultReceivedDirectory.path
             let bytes = try await IrohEngine.shared.exchange(JSONSerialization.data(withJSONObject: request),
-                executable: core.executable, profile: Paths.dataDir.appendingPathComponent("Iroh").path, downloads: downloads)
-            guard let reply = try JSONSerialization.jsonObject(with: bytes) as? JSON else { throw invalidReply }
+                executable: Self.core.executable, profile: Paths.dataDir.appendingPathComponent("Iroh").path, downloads: downloads)
+            guard let reply = try JSONSerialization.jsonObject(with: bytes) as? JSON else { throw Self.invalidReply }
             guard reply.bool("ok") else { throw CoreError(message: reply.str("error")) }
             return reply
         }
-        let reply = try await core.call(action: "blip.native." + action,
+        let reply = try await Self.core.call(action: "blip.native." + action,
             request: ["payload": payload], timeout: 30)
-        guard let result = reply as? JSON else { throw invalidReply }
+        guard let result = reply as? JSON else { throw Self.invalidReply }
         return result
     }
 
     func poll(checkHandoff: Bool = false) async throws -> JSON {
-        if UserDefaults.standard.bool(forKey: "UseIroh") { return try await Self.request("poll", [:]) }
+        if iroh { return try await request("poll", [:]) }
         if process?.isRunning != true {
             stop()
             let child = Process()
@@ -85,6 +87,6 @@ import Foundation
             reply.append(bytes)
             if bytes.last == 10 { return reply }
         }
-        throw invalidReply
+        throw Self.invalidReply
     }
 }

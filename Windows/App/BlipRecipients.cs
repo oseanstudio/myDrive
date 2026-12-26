@@ -312,7 +312,7 @@ public sealed partial class MainWindow
 
     private void RenderRecipientRows()
     {
-        if (recipientRows is not { } rows || currentView != "transfers") return;
+        if (recipientRows is not { } rows || !IsTransferView) return;
         rows.Children.Clear();
         string owner = BlipOwner, query = recipientQuery.Trim();
         if (owner.Length == 0) return;

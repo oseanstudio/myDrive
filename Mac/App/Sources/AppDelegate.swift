@@ -20,11 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private let popover = NSPopover()
     private var releasePopoverTask: Task<Void, Never>?
     private var fullWindow: NSWindow?
-    private lazy var blipNotice = BlipReceiveNotice(receiver: appState.blip) { [weak self] id in
+    private lazy var blipNotice = BlipReceiveNotice(receiverFor: { [appState] id in appState.receiver(for: id) }) { [weak self] id in
         guard let self else { return }
         self.appState.incomingBlipID = id
         self.appState.incomingBlipDetails = true
-        self.showPopover(view: .transfers)
+        self.showPopover(view: self.appState.tab(for: id))
     }
     private var timer: Timer?
     private let networkMonitor = NWPathMonitor()
@@ -98,8 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             return
         }
         Task { @MainActor in
-            showPopover(view: .transfers)
-            appState.blip.sendDropped(selection)
+            showPopover(view: appState.transferTab)
+            appState.selectedReceiver.sendDropped(selection)
         }
     }
 
@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             button.action = #selector(statusItemClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.addSubview(StatusFileDropView(button: button, showMenu: { [weak self] in
-                self?.showPopover(view: .transfers, activate: false)
+                self?.showPopover(view: .iroh, activate: false)
             }) { [weak self] urls in
                 guard let self else { return }
                 self.showPopover()
@@ -228,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         let menu = NSMenu()
         let titles: [(String, Selector?)] = [
             ("Open myDrive \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")", #selector(menuOpen(_:))),
+            (PopupViewKind.iroh.label, #selector(menuIroh(_:))),
             (PopupViewKind.transfers.label, #selector(menuTransfers(_:))),
             (PopupViewKind.sync.label, #selector(menuSync(_:))),
             (PopupViewKind.connections.label, #selector(menuConnections(_:))),
@@ -237,7 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             ("Quit myDrive", #selector(menuQuit(_:))),
         ]
         for (index, pair) in titles.enumerated() {
-            if index == 5 { menu.addItem(.separator()) }
+            if index == 6 { menu.addItem(.separator()) }
             let entry = NSMenuItem(title: pair.0, action: pair.1, keyEquivalent: "")
             entry.target = self
             menu.addItem(entry)
@@ -250,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     @objc private func menuOpen(_ sender: NSMenuItem) { showPopover() }
     @objc private func menuSync(_ sender: NSMenuItem) { showPopover(view: .sync) }
     @objc private func menuConnections(_ sender: NSMenuItem) { showPopover(view: .connections) }
+    @objc private func menuIroh(_ sender: NSMenuItem) { showPopover(view: .iroh) }
     @objc private func menuTransfers(_ sender: NSMenuItem) { showPopover(view: .transfers) }
     @objc private func menuActivity(_ sender: NSMenuItem) { showPopover(view: .activity) }
     @objc private func menuSettings(_ sender: NSMenuItem) { showPopover(view: .settings) }
@@ -288,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             popover.contentViewController = NSHostingController(rootView: root)
         }
         if target == nil, appState.busy == nil, appState.dialog == nil {
-            appState.view = .transfers
+            appState.view = appState.incomingBlipID.map { appState.tab(for: $0) } ?? .iroh
         }
         // An accessory app is not active by default; without activation the
         // transient popover closes immediately after showing.

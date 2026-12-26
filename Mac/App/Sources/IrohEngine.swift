@@ -91,7 +91,7 @@ struct IrohDevicesView: View {
             defer { saving = false }
             do {
                 guard receiver.iroh else { return }
-                _ = try await BlipMacClient.request(command, body)
+                _ = try await receiver.client.request(command, body)
                 if let peer { receiver.clearIrohTrust(peer) }
                 if command == "pair" { name = ""; code = "" }
                 error = ""
@@ -155,7 +155,7 @@ struct IrohUsernamesView: View {
             defer { busy = false }
             do {
                 guard receiver.iroh, receiver.recipientOwner == owner else { return }
-                let reply = try await BlipMacClient.request(action == "pair" ? action : "username." + action,
+                let reply = try await receiver.client.request(action == "pair" ? action : "username." + action,
                     ["handle": query, "id": id, "name": name, "owner": owner])
                 switch action {
                 case "lookup":

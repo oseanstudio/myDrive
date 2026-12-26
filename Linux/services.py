@@ -213,9 +213,9 @@ class Blip:
         "invalid_sign_in_input": "Check the Blip email address or sign-in code.",
     }
 
-    def __init__(self):
+    def __init__(self, *, iroh=False):
         state_home = Path(os.environ.get("XDG_RUNTIME_DIR", f"/tmp/mydrive-{os.getuid()}"))
-        self.iroh = read_settings("transport.json", {}).get("iroh") is True
+        self.iroh = iroh
         self.iroh_lock = threading.RLock()
         self.iroh_process = None
         self.iroh_inbox = None
@@ -320,12 +320,6 @@ class Blip:
             error = self.ENGINE_ERRORS.get(result.get("error"), "Blip could not confirm this request.")
             raise RuntimeError(error)
         return result
-
-    def change_transport(self, enabled):
-        with self.iroh_lock:
-            self.stop()
-            save_settings("transport.json", {"iroh": enabled})
-            self.iroh = enabled
 
     def iroh_request(self, action, **payload):
         with self.iroh_lock:

@@ -12,8 +12,8 @@ enum Diagnostics {
                 try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
                 var captures:[String]=[]
                 let layout=layoutCheck(directory:directory,captures:&captures)
-                guard PopupViewKind.tabs.prefix(2).map(\.label) == ["Blip", "Syncthing"] else {
-                    throw BlipReceiverError.message("The view tabs must start with Blip and Syncthing.")
+                guard PopupViewKind.tabs.prefix(4).map(\.label) == ["Iroh", "Blip", "Syncthing", "SMB"] else {
+                    throw BlipReceiverError.message("The view tabs must start with Iroh, Blip, Syncthing and SMB.")
                 }
                 try checkBlipSignInPaste()
                 try checkFieldEditShortcuts()
@@ -70,8 +70,10 @@ enum Diagnostics {
                 }
                 incoming.dialog = nil
                 let state=AppState(),receiver=BlipReceiver(root:directory.appendingPathComponent("blip-fixture"))
-                guard state.view == .transfers else {
-                    throw BlipReceiverError.message("The app must open to Send by default.")
+                state.iroh = BlipReceiver(root: directory.appendingPathComponent("iroh-fixture"), iroh: true)
+                guard state.view == .iroh, state.selectedReceiver.iroh,
+                      PopupViewKind.tabs.prefix(2).map({ $0.label }) == ["Iroh", "Blip"] else {
+                    throw BlipReceiverError.message("Iroh must be first and selected before Blip.")
                 }
                 let peer="11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222"
                 let failedReceive = BlipTransfer(transfer_id: UUID().uuidString, peer: peer, direction: "Incoming",
@@ -89,6 +91,9 @@ enum Diagnostics {
                     throw BlipReceiverError.message("The Send view shows completed transfer history")
                 }
                 state.blip=receiver;state.view = .transfers
+                guard state.selectedReceiver === receiver, !receiver.iroh else {
+                    throw BlipReceiverError.message("The Blip tab selected the wrong receiver.")
+                }
                 receiver.transfers.insert(failedReceive, at: 0)
                 state.incomingBlipID = failedReceive.id
                 render(PopupRootView().environmentObject(state), height: PopupMetrics.maxHeight,
@@ -137,7 +142,7 @@ enum Diagnostics {
                     throw BlipReceiverError.message("The menu bar item lost its attention count")
                 }
                 if let transfer = receiver.transfers.first {
-                    let notice = BlipReceiveNotice(receiver: receiver, openTransfers: { _ in })
+                    let notice = BlipReceiveNotice(receiverFor: { _ in receiver }, openTransfers: { _ in })
                     guard notice.canShow(transfer.id), !notice.isShown else {
                         throw BlipReceiverError.message("The receive popover did not start ready and closed.")
                     }

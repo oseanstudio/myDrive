@@ -93,8 +93,8 @@ import UniformTypeIdentifiers
             return
         }
         let send = {
-            self.view = .transfers
-            self.blip.sendDropped(urls)
+            self.view = self.transferTab
+            self.selectedReceiver.sendDropped(urls)
         }
         let folder = urls.count == 1 ? urls.first.flatMap { candidate in
             (try? candidate.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? candidate : nil
@@ -107,7 +107,7 @@ import UniformTypeIdentifiers
             actions.addButton(withTitle: title)
             commands.append(work)
         }
-        add("Send with Blip", send)
+        add("Send with " + transferTab.label, send)
         add("Send via AirDrop") { self.sendAirDropFiles(urls) }
         if let folder {
             add("Sync Folder") {

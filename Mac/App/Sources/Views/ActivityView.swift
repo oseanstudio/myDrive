@@ -8,7 +8,7 @@ struct ActivityView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            BlipRecentActivityView(receiver: app.blip)
+            BlipRecentActivityView(receiver: app.selectedReceiver).id(app.transferTab)
             sectionLabel("Recent updates")
             if app.updates.isEmpty {
                 Text("Updates appear here as folders sync and devices connect.")
@@ -259,8 +259,8 @@ private struct BlipRecentActivityList: View {
         if refreshReceives { await receiver.refresh() }
         guard receiver.recipientOwner == owner, !Task.isCancelled else { return }
         do {
-            if let id { _ = try await BlipMacClient.request("retry", ["owner": owner, "id": id]) }
-            let reply = try await BlipMacClient.request("activity", ["owner": owner])
+            if let id { _ = try await receiver.client.request("retry", ["owner": owner, "id": id]) }
+            let reply = try await receiver.client.request("activity", ["owner": owner])
             guard receiver.recipientOwner == owner, !Task.isCancelled else { return }
             sends = (reply["entries"] as? [JSON] ?? []).compactMap(BlipRecentTransfer.init(send:))
         } catch {

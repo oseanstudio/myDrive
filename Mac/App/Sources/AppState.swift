@@ -6,7 +6,7 @@ import Combine
 import Foundation
 
 enum PopupViewKind: String, CaseIterable, Identifiable {
-    case sync, syncFiles, syncInfo, syncAttention, connections, cloud, activity, transfers, settings
+    case sync, syncFiles, syncInfo, syncAttention, connections, cloud, activity, iroh, transfers, settings
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -16,6 +16,7 @@ enum PopupViewKind: String, CaseIterable, Identifiable {
         case .connections: return "SMB"
         case .cloud: return "Cloud Drives"
         case .activity: return "Activity"
+        case .iroh: return "Iroh"
         case .transfers: return "Blip"
         case .settings: return "Settings"
         }
@@ -26,7 +27,7 @@ enum PopupViewKind: String, CaseIterable, Identifiable {
         default: return self
         }
     }
-    static var tabs: [PopupViewKind] { [.transfers, .sync, .connections, .cloud, .activity, .settings] }
+    static var tabs: [PopupViewKind] { [.iroh, .transfers, .sync, .connections, .cloud, .activity, .settings] }
 }
 
 enum StatusTint {
@@ -116,8 +117,12 @@ enum DialogKind: Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var view: PopupViewKind = .transfers {
-        didSet { if oldValue != view { cancelLeftoverReview() } }
+    private(set) var transferTab: PopupViewKind = .iroh
+    @Published var view: PopupViewKind = .iroh {
+        didSet {
+            if view == .iroh || view == .transfers { transferTab = view }
+            if oldValue != view { cancelLeftoverReview() }
+        }
     }
     @Published var bookmarks: [Bookmark] = [] {
         didSet {
@@ -171,6 +176,12 @@ final class AppState: ObservableObject {
     let syncthing = SyncthingService()
     let cloud = CloudDrivesState()
     lazy var blip = BlipReceiver()
+    lazy var iroh = BlipReceiver(iroh: true)
+    var selectedReceiver: BlipReceiver { transferTab == .iroh ? iroh : blip }
+    func receiver(for id: String) -> BlipReceiver {
+        iroh.transfers.contains { $0.id == id } ? iroh : blip
+    }
+    func tab(for id: String) -> PopupViewKind { receiver(for: id).iroh ? .iroh : .transfers }
     let smbHosting = SmbSharingHost()
     @Published var shareFolderPath = ""
     @Published var syncDropPaths: [URL] = []
@@ -205,6 +216,7 @@ final class AppState: ObservableObject {
             updateChecksStarted = true
             checkForAppUpdate()
         }
+        iroh.start()
         blip.start()
         activity = log.activity
         updates = log.updates
@@ -387,7 +399,7 @@ final class AppState: ObservableObject {
 
     private var idleForUpdate: Bool {
         busy == nil && !cloud.busy && !cloud.active && dialog == nil && NSApp.modalWindow == nil &&
-            !blip.transfers.contains { $0.isLive && ["Created", "Pending", "Active", "ResumeRequested"].contains($0.status) }
+            !(blip.transfers + iroh.transfers).contains { $0.isLive && ["Created", "Pending", "Active", "ResumeRequested"].contains($0.status) }
     }
 
     func installAppUpdate(automatic: Bool = false) {
@@ -567,6 +579,7 @@ final class AppState: ObservableObject {
 
     func shutdown() {
         smbHosting.stop()
+        iroh.stop()
         blip.stop()
         syncthing.stop()
         snapshotTask?.cancel(); eventsTask?.cancel(); busy?.task.cancel()

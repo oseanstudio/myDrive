@@ -123,9 +123,10 @@ public sealed partial class MainWindow
 
     private bool UpdateIdle()
     {
-        var transfers = blipSnapshot?.Transfers;
-        return !busy && !cloudBusy && !CloudBackupActive() && modalDepth == 0 && (transfers == null ||
-            !transfers.Any(t => t.IsLive && t.Status is "Created" or "Pending" or "Active" or "ResumeRequested"));
+        static bool Active(TransferSession session) => session.Snapshot?.Transfers.Any(t =>
+            t.IsLive && t.Status is "Created" or "Pending" or "Active" or "ResumeRequested") == true;
+        return !busy && !cloudBusy && !CloudBackupActive() && modalDepth == 0 &&
+            !Active(irohSession) && !Active(blipSession);
     }
 
     private bool CanAutoInstall() =>

@@ -17,18 +17,12 @@ struct BlipView: View {
 
     private var recipientsView: some View {
         LazyVStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if receiver.iroh {
+            if receiver.iroh {
+                HStack {
                     Button(showIroh ? "Done" : "Iroh devices") { showIroh.toggle() }
-                        .disabled(!receiver.connected)
-                    Button("Usernames") { showUsernames.toggle() }.disabled(!receiver.connected)
-                }
-                Button(receiver.iroh ? "Use Blip" : "Use Iroh without an account") {
-                    showIroh = false
-                    showUsernames = false
-                    receiver.switchTransport()
-                }
-            }.controlSize(.small).disabled(receiver.switching)
+                    Button("Usernames") { showUsernames.toggle() }
+                }.controlSize(.small).disabled(!receiver.connected)
+            }
             if receiver.iroh && showUsernames { IrohUsernamesView(receiver: receiver) }
             if receiver.iroh && showIroh { IrohDevicesView(receiver: receiver) }
             if !receiver.connected {
@@ -67,8 +61,8 @@ struct BlipView: View {
                 Image(systemName: "folder").frame(width: 18, height: 20)
             }
             .controlSize(.small)
-            .accessibilityLabel("Open Blip downloads in Finder")
-            .help("Open Blip downloads in Finder")
+            .accessibilityLabel("Open downloads in Finder")
+            .help("Open downloads in Finder")
 
             BlipSearchField(text: Binding(get: { query }, set: { text in
                 query = text
@@ -563,7 +557,7 @@ struct BlipSenderPermissionsView: View {
             }
             ForEach(knownDevices) { peer in devicePermissions(peer) }
             if knownDevices.isEmpty {
-                Text(sender == nil ? "Devices appear after Blip connects." : "No known devices for this sender yet.")
+                Text(sender == nil ? (receiver.iroh ? "Pair a device to manage its permissions." : "Devices appear after Blip connects.") : "No known devices for this sender yet.")
                     .foregroundStyle(.secondary)
             }
         }.font(.system(size: 11)).padding(.vertical, 6)

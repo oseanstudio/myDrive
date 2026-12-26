@@ -87,48 +87,37 @@ internal sealed class IrohClient
 public sealed partial class MainWindow
 {
     private readonly IrohClient iroh = new();
-    private bool IrohMode => !diagnosticMode && Preferences.Current.UseIroh;
-    private Preferences TransferPolicy => IrohMode ? Preferences.Current.IrohPermissions ??= new() : Preferences.Current;
+    // Each transport keeps its own receiver and approval history even when the other tab is visible.
+    private sealed class TransferSession(bool isIroh)
+    {
+        public readonly bool IsIroh = isIroh;
+        public string Tab => IsIroh ? "iroh" : "transfers";
+        public Preferences Policy => IsIroh ? Preferences.Current.IrohPermissions ??= new() : Preferences.Current;
+        public BlipSnapshot? Snapshot;
+        public string Failure = "", Signature = "", NamingOwner = "";
+        public int Refreshing;
+        public readonly BlipNoticeTracker Notices = new();
+        public readonly Dictionary<string, string> ClipboardPending = new(StringComparer.OrdinalIgnoreCase);
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Accepted = new();
+        private BlipLinkOpener? links;
+        public BlipLinkOpener Links => System.Threading.LazyInitializer.EnsureInitialized(ref links,
+            () => new(Path.Combine(CoreBridge.DataDir, IsIroh ? "Iroh" : "Blip", "opened-links.json")));
+    }
+
+    private readonly TransferSession blipSession = new(false), irohSession = new(true);
+    private volatile bool IrohMode = true;
+    private TransferSession SelectedSession => IrohMode ? irohSession : blipSession;
+    private bool IsTransferView => currentView is "iroh" or "transfers";
+    private Preferences TransferPolicy => SelectedSession.Policy;
     private Task<JsonElement> IrohCall(object command, CancellationToken token = default) =>
         iroh.Call(blip.DownloadsDirectory, command, token);
 
-    private async Task<bool> AcceptTransfer(string id, CancellationToken token, bool manual = false)
+    private async Task<bool> AcceptTransfer(TransferSession session, string id, CancellationToken token, bool manual = false)
     {
-        if (!IrohMode) return await blip.AcceptAsync(id, token, manual: manual).ConfigureAwait(false);
-        await IrohCall(new { action = "accept", id, owner = BlipOwner }, token).ConfigureAwait(false);
+        if (!session.IsIroh) return await blip.AcceptAsync(id, token, manual: manual).ConfigureAwait(false);
+        var status = session.Snapshot?.Status ?? throw new IOException("Iroh is not ready.");
+        await IrohCall(new { action = "accept", id, owner = status.UserId + ":" + status.DeviceId }, token).ConfigureAwait(false);
         return true;
-    }
-
-    private bool switchingTransport;
-    private async Task SwitchTransport()
-    {
-        if (busy || diagnosticMode || switchingTransport) return;
-        if (blipSnapshot?.Transfers.Any(t => t.Status == "Active") == true)
-        {
-            Info("Transfer in progress", "Finish the current transfer before switching.");
-            return;
-        }
-        switchingTransport = true;
-        recipientLookup?.Cancel();
-        while (Interlocked.CompareExchange(ref blipRefreshing, 1, 0) != 0) await Task.Delay(50);
-        try
-        {
-            if (IrohMode) await iroh.Stop();
-            else await Task.WhenAll(blip.StopAsync(), standby.StopAsync());
-            Preferences.Current.UseIroh = !IrohMode;
-            Preferences.Save();
-            if (incomingBlipTransfer != null) ResolveIncomingNotice(incomingBlipTransfer.Id);
-            blipSnapshot = null;
-            blipRelayQueued = [];
-            waitingPhoneLinks = standbyWaiting = 0;
-            blipFailure = "";
-            nextDesktopBlipAttempt = 0;
-            LinkOpener.ResetSession();
-        }
-        catch (Exception error) { Error(error); }
-        finally { switchingTransport = false; Volatile.Write(ref blipRefreshing, 0); }
-        await RefreshBlip();
-        Render();
     }
 
     private async Task ManageIrohUsername()

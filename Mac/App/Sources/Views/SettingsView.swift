@@ -42,7 +42,7 @@ struct SettingsView: View {
                 }))
                 .help("Updates install when myDrive is in the background and idle.")
             Button("Check for updates") { app.checkForAppUpdate(showResult: true) }
-            BlipSettingsView(receiver: app.blip)
+            BlipSettingsView(receiver: app.selectedReceiver).id(app.transferTab)
             Menu("Advanced") {
                 Button("Syncthing settings…") { app.dialog = .syncSettings }
                 Button("Open Syncthing web interface") { app.openSyncthingWeb() }
@@ -114,7 +114,7 @@ private struct BlipSettingsView: View {
                     Button("Use Default") { saveDownloadFolder(nil) }
                 }
             }
-            .help("Choose where myDrive saves newly received Blip files.")
+            .help("Choose where myDrive saves newly received files.")
             Button(action: chooseDownloadFolder) {
                 HStack {
                     Text((receiver.downloadDirectory.path as NSString).abbreviatingWithTildeInPath)
@@ -123,7 +123,7 @@ private struct BlipSettingsView: View {
                     Image(systemName: "folder").font(.caption)
                 }
             }
-            .accessibilityLabel("Change Blip download folder")
+            .accessibilityLabel("Change download folder")
             .accessibilityValue(receiver.downloadDirectory.path)
             .help(receiver.downloadDirectory.path)
             if !receiver.iroh { HandoffSettings(receiver: receiver) }
@@ -135,7 +135,7 @@ private struct BlipSettingsView: View {
 
     private func chooseDownloadFolder() {
         let picker = NSOpenPanel()
-        picker.title = "Choose Blip Download Folder"
+        picker.title = "Choose Download Folder"
         picker.prompt = "Choose"
         picker.directoryURL = receiver.downloadDirectory
         picker.canChooseFiles = false
@@ -147,7 +147,11 @@ private struct BlipSettingsView: View {
     }
 
     private func saveDownloadFolder(_ folder: URL?) {
-        do { try receiver.setDownloadDirectory(folder) }
-        catch { app.showBanner(.error, "Could not change the Blip download folder", error.localizedDescription) }
+        do {
+            try receiver.setDownloadDirectory(folder)
+            let other = receiver.iroh ? app.blip : app.iroh
+            other.reloadDownloadDirectory()
+        }
+        catch { app.showBanner(.error, "Could not change the download folder", error.localizedDescription) }
     }
 }

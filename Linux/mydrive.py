@@ -70,6 +70,7 @@ class MyDrive(Gtk.Application):
         self.fixture = fixture
         self.sync = Sync()
         self.blip = Blip()
+        self.iroh = Blip(iroh=True)
         self.preferences = read_settings("preferences.json", {})
         self.sync.config_path = self.preferences.get("syncthing_config", "")
         self.activity = read_settings("activity.json", [])
@@ -78,7 +79,7 @@ class MyDrive(Gtk.Application):
         self.send_activity_error = ""
         self.snapshot = {}
         self.lanes = {key: ThreadPoolExecutor(max_workers=1)
-                      for key in ("sync", "blip", "blip-recipients", "storage", "smb-health", "cloud", "updates", "settings")}
+                      for key in ("sync", "blip", "iroh", "blip-recipients", "storage", "smb-health", "cloud", "updates", "settings")}
         self.pending = {key: 0 for key in self.lanes}
         self.window = None
         self.browse = None
@@ -106,7 +107,7 @@ class MyDrive(Gtk.Application):
         if self.window:
             was_visible = self.window.get_visible()
             if not was_visible and not self.file_picker_depth:
-                self.stack.set_visible_child_name("Sync" if self.sync_offers else "Send")
+                self.stack.set_visible_child_name("Iroh")
             self.window.present()
             if was_visible:
                 self.check_for_updates()
@@ -124,7 +125,7 @@ class MyDrive(Gtk.Application):
         if self.desktop_appearance:
             self.desktop_appearance.connect("changed::color-scheme", lambda *_: self.apply_appearance())
         self.apply_appearance()
-        titles = {"Send": "Blip", "Sync": "Syncthing", "SMB Drives": "SMB Drives",
+        titles = {"Iroh": "Iroh", "Send": "Blip", "Sync": "Syncthing", "SMB Drives": "SMB",
                   "Cloud Drives": "Cloud Drives", "Activity": "Activity", "Settings": "Settings"}
         header_content = Gtk.Box(spacing=7)
         header_content.append(label(f"myDrive {VERSION}", "heading"))
@@ -152,7 +153,11 @@ class MyDrive(Gtk.Application):
         header.pack_end(controls)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         self.window.set_child(content)
-        tabs = Gtk.Box(spacing=4, margin_top=6, margin_start=6, margin_end=6)
+        tabs = Gtk.Box(spacing=2, margin_top=6, margin_start=6, margin_end=6)
+        tabs.add_css_class("transfer-tabs")
+        provider = Gtk.CssProvider()
+        provider.load_from_data(b".transfer-tabs button { min-width: 18px; padding: 3px 6px; }")
+        Gtk.StyleContext.add_provider_for_display(self.window.get_display(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         content.append(tabs)
         drop = Gtk.DropTarget.new(Gdk.FileList.__gtype__, Gdk.DragAction.COPY)
         drop.connect("drop", self.dropped)
@@ -164,11 +169,14 @@ class MyDrive(Gtk.Application):
         self.status.set_margin_end(8)
         self.status.set_visible(False)
         content.append(self.status)
-        self.incoming_slot = Gtk.ScrolledWindow(visible=False, hscrollbar_policy=Gtk.PolicyType.NEVER,
-            max_content_height=265, propagate_natural_height=True, margin_start=8, margin_end=8)
-        self.incoming_content = Gtk.Viewport()
-        self.incoming_slot.set_child(self.incoming_content)
-        content.append(self.incoming_slot)
+        self.incoming_slots = {}
+        for tab in ("Iroh", "Send"):
+            slot = Gtk.ScrolledWindow(visible=False, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      max_content_height=265, propagate_natural_height=True, margin_start=8, margin_end=8)
+            viewport = Gtk.Viewport()
+            slot.set_child(viewport)
+            content.append(slot)
+            self.incoming_slots[tab] = slot, viewport
         self.stack = Gtk.Stack(vhomogeneous=False, vexpand=True)
         content.append(self.stack)
         self.pages = {}
@@ -200,13 +208,14 @@ class MyDrive(Gtk.Application):
                 tab.add_controller(target)
             tabs.append(tab)
             tab_buttons[name] = tab
-        self.stack.set_visible_child_name("Send")
-        tab_buttons["Send"].set_active(True)
+        self.stack.set_visible_child_name("Iroh")
+        tab_buttons["Iroh"].set_active(True)
         def show_view(stack, *_):
             title = stack.get_visible_child_name()
             if title in tab_buttons:
                 tab_buttons[title].set_active(True)
-            if title == "Send":
+            if title in self.transfer_views:
+                self.transfer_view = self.transfer_views[title]
                 self.transfer_view.render_if_visible()
             if title == "Sync" and not self.fixture:
                 if not self.browse and not self.sync_attention and self.sync_issue_folder is None:
@@ -231,21 +240,28 @@ class MyDrive(Gtk.Application):
                 if window.get_visible() and self.stack.get_visible_child_name() == "SMB Drives":
                     self.storage_view.check_now("view")
             self.window.connect("notify::visible", check_visible_storage)
-        self.transfer_view = TransferView(self, self.pages["Send"], self.blip)
-        self.window.connect("notify::visible", lambda *_: self.transfer_view.move_incoming_inline())
+        self.transfer_views = {tab: TransferView(self, self.pages[tab], engine)
+                               for tab, engine in (("Iroh", self.iroh), ("Send", self.blip))}
+        self.transfer_view = self.transfer_views["Iroh"]
+        for view in self.transfer_views.values():
+            self.window.connect("notify::visible", lambda *_, view=view: view.move_incoming_inline())
         self.window.connect("notify::visible", lambda *_: self.transfer_view.render_if_visible())
         self.render_activity()
         self.render_settings()
         self.window.present()
         if self.fixture:
+            assert self.stack.get_visible_child_name() == "Iroh" and tab_buttons["Iroh"].get_active()
+            assert self.transfer_view.blip is self.iroh
+            self.stack.set_visible_child_name("Send")
+            assert self.transfer_view.blip is self.blip
             incoming = {"transfer_id": "fixture-receive", "peer": "", "status": "Cancelled",
                         "direction": "Incoming", "has_error": True, "progress": 3609442, "total_bytes": 5000000000,
                         "error_message": "Could not recreate a fixture symbolic link.", "error_code": 300}
             self.transfer_view.present_incoming(incoming, announce=True)
-            card = self.incoming_content.get_child()
+            card = self.transfer_view.incoming_content.get_child()
             model = card.observe_children()
             children = [model.get_item(i) for i in range(model.get_n_items())]
-            assert self.incoming_slot.get_visible() and self.transfer_view.receive_window is None
+            assert self.transfer_view.incoming_slot.get_visible() and self.transfer_view.receive_window is None
             assert any(isinstance(child, Gtk.ProgressBar) and abs(child.get_fraction() - 3609442 / 5000000000) < 1e-7
                        for child in children)
             details = next(child for child in children if isinstance(child, Gtk.Button) and child.get_label() == "Show in Blip")
@@ -259,8 +275,9 @@ class MyDrive(Gtk.Application):
             assert header_content.get_last_child() == self.update_offer
             assert self.stack.get_visible_child_name() == "Send" and tab_buttons["Send"].get_active()
             assert tabs.get_last_child() == tab_buttons["Settings"]
-            assert self.stack.get_pages().get_item(0).get_title() == "Blip"
-            assert self.stack.get_pages().get_item(1).get_title() == "Syncthing"
+            assert self.stack.get_pages().get_item(0).get_title() == "Iroh"
+            assert self.stack.get_pages().get_item(1).get_title() == "Blip"
+            assert self.stack.get_pages().get_item(2).get_title() == "Syncthing"
             self.run_fixture()
             return
         self.tray = Tray(self.window, ROOT / f"{APP_ID}.png")
@@ -271,7 +288,7 @@ class MyDrive(Gtk.Application):
         self.refresh_sync()
         self.storage_view.load()
         self.storage_view.start_monitor()
-        self.transfer_view.refresh()
+        self.tick_blip()
         self.cloud_view.start()
         self.tick_updates()
         GLib.timeout_add_seconds(6 * 60 * 60, self.tick_updates)
@@ -287,7 +304,7 @@ class MyDrive(Gtk.Application):
         if not paths:
             self.announce("Choose an available file or folder.")
             return
-        self.stack.set_visible_child_name("Send")
+        self.stack.set_visible_child_name(self.transfer_view.tab)
         self.transfer_view.send_dropped(paths)
 
     def do_shutdown(self):
@@ -300,6 +317,7 @@ class MyDrive(Gtk.Application):
         if self.window:
             self.storage_view.stop_monitor()
         self.lanes["blip"].submit(self.blip.stop)
+        self.lanes["iroh"].submit(self.iroh.stop)
         for worker in self.lanes.values():
             worker.shutdown(wait=False)
         Gtk.Application.do_shutdown(self)
@@ -325,7 +343,8 @@ class MyDrive(Gtk.Application):
             self.refresh_sync(quiet=True)
 
     def tick_blip(self):
-        self.transfer_view.refresh(quiet=True)
+        for view in self.transfer_views.values():
+            view.refresh(quiet=True)
         return not self.stopping
 
     def tick_updates(self):
@@ -410,7 +429,7 @@ class MyDrive(Gtk.Application):
 
     def update_idle(self):
         if (self.file_picker_depth or self.cloud_view.active or self.airdrop.active
-                or any(self.pending[key] for key in ("storage", "blip", "sync", "cloud", "settings"))):
+                or any(self.pending[key] for key in ("storage", "blip", "iroh", "sync", "cloud", "settings"))):
             return False
         if any(window.get_transient_for() is self.window and window.get_visible()
                for window in Gtk.Window.list_toplevels()):
@@ -418,7 +437,7 @@ class MyDrive(Gtk.Application):
         return not any(
             transfer.get("status") in {"Created", "Pending", "Active", "ResumeRequested"}
             and not transfer.get("dismissed") and not transfer.get("has_error")
-            for transfer in self.transfer_view.snapshot.get("transfers", [])
+            for view in self.transfer_views.values() for transfer in view.snapshot.get("transfers", [])
         )
 
     def show_update_offer(self, label_text, title, enabled=True):
@@ -850,7 +869,7 @@ class MyDrive(Gtk.Application):
         def chosen(action):
             dialog.close()
             action()
-        content.append(button("Send with Blip", lambda: chosen(lambda: self.transfer_view.send_dropped(paths))))
+        content.append(button("Send with Iroh" if self.transfer_view.is_iroh else "Send with Blip", lambda: chosen(lambda: self.transfer_view.send_dropped(paths))))
         if has_airdrop:
             content.append(button("Send via AirDrop", lambda: chosen(lambda: self.airdrop.show(paths))))
         if folder_drop:
@@ -1410,10 +1429,11 @@ class MyDrive(Gtk.Application):
         if not owner:
             self.render_activity()
             return
+        view = self.transfer_view
         def load():
             if retry:
-                self.blip.request("retry", owner, retry)
-            return self.blip.request("activity", owner)
+                view.blip.request("retry", owner, retry)
+            return view.blip.request("activity", owner)
         def finish(result=None, error=""):
             if owner != self.transfer_view.owner(self.transfer_view.snapshot):
                 return
@@ -1421,7 +1441,7 @@ class MyDrive(Gtk.Application):
             self.send_activity = result.get("entries", []) if result else []
             self.send_activity_error = error
             self.render_activity()
-        self.work("blip", "Read Send activity", load, finish, quiet=True, queue=True,
+        self.work(view.lane, "Read Send activity", load, finish, quiet=True, queue=True,
                   on_error=lambda error: finish(error=error))
 
     def render_settings(self):
@@ -1446,12 +1466,12 @@ class MyDrive(Gtk.Application):
             switch = Gtk.Switch(active=self.preferences.get(key, True), valign=Gtk.Align.CENTER)
             switch.connect("notify::active", lambda s, _, key=key: self.change_preference(key, s.get_active()))
             page.append(row(title, "", switch))
-        page.append(button("Sender permissions…", self.transfer_view.permissions))
+        page.append(button("Sender permissions…", lambda: self.transfer_view.permissions()))
         page.append(label("Download folder", "heading"))
         current = button(str(self.blip.inbox), self.choose_blip_download_folder)
         current.set_child(label(str(self.blip.inbox)))
-        current.set_tooltip_text("Change Blip download folder · " + str(self.blip.inbox))
-        current.update_property([Gtk.AccessibleProperty.LABEL], ["Change Blip download folder"])
+        current.set_tooltip_text("Change download folder · " + str(self.blip.inbox))
+        current.update_property([Gtk.AccessibleProperty.LABEL], ["Change download folder"])
         page.append(current)
         if self.blip.custom_inbox:
             page.append(button("Use default", lambda: self.set_blip_download_folder(None)))
@@ -1482,12 +1502,13 @@ class MyDrive(Gtk.Application):
             self.announce(str(error))
 
     def choose_blip_download_folder(self):
-        self.files("Choose Blip download folder", Gtk.FileChooserAction.SELECT_FOLDER,
+        self.files("Choose download folder", Gtk.FileChooserAction.SELECT_FOLDER,
                    lambda paths: self.set_blip_download_folder(paths[0]))
 
     def set_blip_download_folder(self, path):
         def saved(result):
             self.blip.apply_download_settings(result)
+            self.iroh.apply_download_settings(result)
             self.render_settings()
         self.work("settings", "", lambda: core("blip.downloads.set", payload={"path": path}),
                   saved, quiet=True, on_error=self.announce)

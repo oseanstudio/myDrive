@@ -30,7 +30,7 @@ Share a web link through the official iPhone Blip app and select the **Windows c
 
 Waiting jobs survive reboot and resume when myDrive runs again. Send multiple files at once or queue separate sends over time. Folders keep their nested structure. Paste one web address per line to send up to 16 links together.
 
-Open the **Blip** tab, or choose **＋ → Send with Blip…**. The same controls are available in the full window.
+Open **Blip**, next to the default **Iroh** tab. Select a recipient or use Paste and send. The same controls are available in the full window.
 
 1. myDrive can reuse the existing Blip device on the computer when its saved profile is available. The native helper keeps it available while myDrive runs. If the engine is missing on macOS or Linux, choose **Set up Blip…**. Windows can copy a compatible installed engine or use **Blip options → Add Blip engine…**.
 2. On a fresh profile, sign in from myDrive using your existing Blip email and the sign-in code. On Windows, select **Connect… → Start separately** to set up that profile. This creates a device in your Blip account.
