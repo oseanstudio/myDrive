@@ -211,6 +211,41 @@ final class BlipContactStore {
         try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true);try JSONEncoder().encode(updated).write(to:file,options:.atomic);accounts=updated
     }
 }
+// Only discard the exact received shortcut after the system accepted the web URL.
+struct ReceivedShortcut: Equatable {
+    private let file: URL
+    private let inode: UInt64
+    private let modified: Date
+    private let size: Int64
+
+    static func capture(_ location: String, transfer: BlipTransfer, inbox: URL, relayDelivery: Bool = false) -> Self? {
+        guard transfer.dismissed != true, UUID(uuidString: transfer.id) != nil,
+              let item = transfer.received_items?.first(where: { $0.path == location && !$0.is_directory }),
+              item.name.lowercased().hasSuffix(".url"),
+              let file = BlipReceivedPath.url(item, in: transfer), file.pathExtension.lowercased() == "url" else { return nil }
+        let parent = file.deletingLastPathComponent().path
+        let root = inbox.standardizedFileURL
+        // Relay paths are verified top-level deliveries from the core, with no size metadata.
+        guard relayDelivery || parent == root.path || parent == root.appendingPathComponent(transfer.id).path,
+              let snapshot = inspect(file), relayDelivery || snapshot.size == item.size else { return nil }
+        return snapshot
+    }
+
+    private static func inspect(_ file: URL) -> Self? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              let number = attrs[.systemFileNumber] as? NSNumber,
+              let date = attrs[.modificationDate] as? Date,
+              let bytes = attrs[.size] as? NSNumber, (1...65536).contains(bytes.int64Value) else { return nil }
+        return Self(file: file, inode: number.uint64Value, modified: date, size: bytes.int64Value)
+    }
+
+    func discard() {
+        guard BlipReceivedPath.exists(file, directory: false), Self.inspect(file) == self else { return }
+        _ = unlink(file.path)
+    }
+}
+
 enum BlipWebLink {
     static func read(_ location: String) -> URL? {
         var file: URL

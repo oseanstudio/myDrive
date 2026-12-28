@@ -78,6 +78,8 @@ All ports must open new completed incoming root shortcut links from explicitly a
 
 Existing completed history is skipped on connection/reconnection. Each transfer/address is claimed once before browser launch; hashed local claims prevent replay on refresh or restart without storing URLs in the ledger. Turning the option off suppresses opening, and enabling it starts from current history. Outgoing, pending, failed, dismissed and inconsistent completion states are excluded. A missing shortcut may be checked again after it becomes readable. Browser-launch failures are shown when Transfers is refreshed and are not retried automatically.
 
+When an approved web link opens automatically on desktop, myDrive removes its received `.url` shortcut. Failed opens, unapproved transfers and `.webloc` files stay in the download folder. Existing files are never scanned for cleanup.
+
 The shortcut file itself is never executed. Only the InternetShortcut URL field or plist URL string is read, with a 64 KiB limit. Executable/custom schemes, local-file targets, network shortcut paths and filesystem links/junctions are excluded. Folder contents are not scanned. Normal files keep their existing receiving behavior. A desktop session with a default browser is required for opening; unattended servers can disable the option.
 
 The parser, typed saved-transfer metadata mapping, sender policy, completion handling and duplicate prevention are covered by local fixtures. The user confirmed real Windows automatic acceptance and default-browser opening, including with desktop Blip fully closed. Actual Mac interoperability still requires a fresh approved-sender test on a Mac.

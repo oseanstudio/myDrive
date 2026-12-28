@@ -668,9 +668,10 @@ class MyDrive(Gtk.Application):
 
     def open_uri(self, uri):
         try:
-            Gio.AppInfo.launch_default_for_uri(uri, None)
+            return Gio.AppInfo.launch_default_for_uri(uri, None)
         except GLib.Error as error:
             self.announce(error.message)
+            return False
 
     def open_path(self, path):
         if path:

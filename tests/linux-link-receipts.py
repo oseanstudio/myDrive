@@ -1,5 +1,6 @@
 """Headless Linux receiver checks. Run with python3 tests/linux-link-receipts.py."""
 import hashlib
+import tempfile
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -45,7 +46,7 @@ class LinkReceipts(unittest.TestCase):
 
     def poll(self):
         self.view.refresh(quiet=False)
-        return self.urls
+        return [uri for _, uri, _ in self.urls]
 
     def receive(self, *paths):
         row = dict(transfer_id=str(uuid4()), direction="Incoming", peer=self.peer, status="Completed",
@@ -68,6 +69,33 @@ class LinkReceipts(unittest.TestCase):
         self.poll()
         self.poll()
         self.assertEqual(accept.call_count, 2)
+
+    def test_only_opened_downloads_are_consumed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp).resolve()
+            inbox = self.view.blip.inbox = temp / "inbox"
+            inbox.mkdir()
+            self.view.dismiss_incoming = Mock()
+            if sys.platform == "win32":
+                # The Linux parser correctly rejects drive-letter URI schemes.
+                local = patch.object(receiver, "received_path", lambda item: Path(item["path"]))
+                local.start()
+                self.addCleanup(local.stop)
+            for i, case in enumerate(("opened", "failed", "outside", "changed")):
+                path = (temp if case == "outside" else inbox) / f"{i}.URL"
+                path.write_bytes(b"shortcut")
+                self.files[str(path)] = "https://example.org/"
+                row = self.receive(str(path))
+                row["received_items"] = [dict(path=str(path), name="Link.url", size=8)]
+                self.poll()
+                if case == "changed":
+                    path.write_bytes(b"replacement")
+                self.view.app.open_uri = Mock(return_value=case != "failed")
+                self.view.open_received_links(self.urls)
+                self.assertEqual(path.exists(), case != "opened")
+                if case == "failed":
+                    self.view.dismiss_incoming.assert_not_called()
+                self.view.dismiss_incoming.reset_mock()
 
     def test_reused_path_and_partial_delivery(self):
         self.receive("one.url", "two.url", "later.url")

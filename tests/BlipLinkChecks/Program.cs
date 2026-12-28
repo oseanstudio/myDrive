@@ -124,4 +124,35 @@ var afterReset = Transfer();
 await cached.ProcessAsync(status, [afterReset], true, _ => true);
 await cached.ProcessAsync(status, [afterReset], true, _ => true);
 Check(historyOpens == 1 && cached.LastError == "", "returning to an earlier device and reconnecting never replays history");
+var inbox = Directory.CreateDirectory(Path.Combine(root,"inbox")).FullName;
+status.DownloadsDirectory = inbox;
+BlipTransfer ReceivedUrl(string path)
+{
+    File.Copy(file, path);
+    var t = Transfer(path:path);
+    t.LinkOnly = true;
+    t.ReceivedItems.Add(new() { Name="Link.url", Path=path, Size=new FileInfo(path).Length });
+    return t;
+}
+var received = ReceivedUrl(Path.Combine(inbox,"Link (2).URL"));
+var denied = ReceivedUrl(Path.Combine(inbox,"denied.url"));
+var elsewhere = ReceivedUrl(Path.Combine(root,"outside.url"));
+var replaced = ReceivedUrl(Path.Combine(inbox,"replaced.url"));
+var failed = ReceivedUrl(Path.Combine(inbox,"failed.url"));
+int opens = 0;
+var cleanup = new BlipLinkOpener(Path.Combine(root,"cleanup.json"), async url =>
+{
+    opens++;
+    if (opens==3) await File.WriteAllTextAsync(replaced.LinkFiles[0], "replacement");
+    if (opens==4) throw new IOException("No browser");
+});
+await cleanup.ProcessAsync(status,[],true,_=>true);
+var batch = new[]{received,denied,elsewhere,replaced,failed};
+await cleanup.ProcessAsync(status,batch,true,t=>t!=denied);
+Check(!File.Exists(received.LinkFiles[0]),"opened incoming .url does not remain in Downloads");
+Check(new[]{denied,elsewhere,replaced,failed}.All(t=>File.Exists(t.LinkFiles[0])) && File.Exists(file),
+    "keep denied, outside, replaced and failed links and the original");
+File.WriteAllText(received.LinkFiles[0],"replacement");
+await cleanup.ProcessAsync(status,batch,true,_=>true);
+Check(opens==4 && File.Exists(received.LinkFiles[0]),"repeated snapshots never remove a replacement or reopen a URL");
 Console.WriteLine(JsonSerializer.Serialize(new{ok=true,checks},new JsonSerializerOptions{WriteIndented=true}));

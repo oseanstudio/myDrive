@@ -68,6 +68,20 @@ import Foundation
         var pending=incoming;pending.received_items=[received];precondition(BlipReceivedPath.url(received,in:pending)==nil)
         let linkedItem=BlipReceivedItem(name:"linked.url",path:linked.path,size:32);complete.received_items=[linkedItem];precondition(BlipReceivedPath.url(linkedItem,in:complete)==nil)
         let remoteItem=BlipReceivedItem(name:"remote.url",path:"file://server/share/test.url",size:32);complete.received_items=[remoteItem];precondition(BlipReceivedPath.url(remoteItem,in:complete)==nil)
+        let downloaded = root.appendingPathComponent("Link (1).URL")
+        let payload = Data("[InternetShortcut]\nURL=https://example.com/".utf8)
+        try payload.write(to: downloaded)
+        complete.received_items = [BlipReceivedItem(name:"Link.url",path:downloaded.path,size:Int64(payload.count))]
+        precondition(ReceivedShortcut.capture(downloaded.path, transfer: complete, inbox: root.appendingPathComponent("other")) == nil)
+        let opened = ReceivedShortcut.capture(downloaded.path, transfer: complete, inbox: root)!
+        precondition(FileManager.default.fileExists(atPath: downloaded.path))
+        opened.discard()
+        precondition(!FileManager.default.fileExists(atPath: downloaded.path))
+        try payload.write(to: downloaded)
+        let replaced = ReceivedShortcut.capture(downloaded.path, transfer: complete, inbox: root)!
+        try Data("different".utf8).write(to: downloaded)
+        replaced.discard()
+        precondition(FileManager.default.fileExists(atPath: downloaded.path))
         let ledger=root.appendingPathComponent("claims.json"), claims=try BlipClaims(ledger)
         let first = try claims.claim("fixture-claim"), repeated = try BlipClaims(ledger).claim("fixture-claim")
         precondition(first && !repeated)

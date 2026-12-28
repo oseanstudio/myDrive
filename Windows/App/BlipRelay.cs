@@ -101,10 +101,12 @@ public sealed partial class MainWindow
                 bool allOpened = files.Count is > 0 and <= 16 && files.All(BlipReceivedFiles.IsShortcut);
                 foreach (var file in files.Where(BlipReceivedFiles.IsShortcut).Take(16))
                 {
+                    var shortcut = ReceivedShortcut.Capture(delivery, file, null, relayDelivery: true);
                     var url = await BlipLinkOpener.ReadShortcutAsync(file);
                     if (url == null || !Preferences.Current.BlipAutoOpenLinks) { allOpened = false; continue; }
                     if (opened.Add(url.AbsoluteUri))
                         Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
+                    shortcut?.Discard();
                 }
                 if (allOpened) ResolveIncomingNotice(id);
                 break;

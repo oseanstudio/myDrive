@@ -193,7 +193,7 @@ public sealed partial class MainWindow
                 var route = session.IsIroh ? null : prefs.BlipPhoneRoute;
                 bool forwarding = prefs.BlipPhoneHandoffEnabled && route?.Approved(snapshot.Status, prefs) == true;
                 await session.Links.ProcessAsync(snapshot.Status, snapshot.Transfers, prefs.BlipAutoOpenLinks,
-                    t => AllowedLinkSender(session, snapshot.Status, t), forwarding ? route : null, phoneHandoff, ResolveIncomingNotice).ConfigureAwait(false);
+                    t => AllowedLinkSender(session, snapshot.Status, t), forwarding ? route : null, phoneHandoff, ResolveIncomingNotice, blip.DownloadsDirectory).ConfigureAwait(false);
                 if (!session.IsIroh) waitingPhoneLinks = 0;
                 if (route != null && route.Owner.Equals(owner, StringComparison.OrdinalIgnoreCase))
                 {

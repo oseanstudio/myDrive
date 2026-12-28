@@ -41,7 +41,7 @@ public sealed class BlipLinkOpener
         File.Move(ledger + ".tmp", ledger, true);
     }
     public async Task ProcessAsync(BlipStatus status, IReadOnlyList<BlipTransfer> transfers, bool enabled, Func<BlipTransfer,bool>? permitted = null,
-        BlipPhoneRoute? route = null, BlipPhoneHandoff? queue = null, Action<string>? onOpened = null)
+        BlipPhoneRoute? route = null, BlipPhoneHandoff? queue = null, Action<string>? onOpened = null, string? inbox = null)
     {
         if (!status.Authenticated) return;
         await gate.WaitAsync();
@@ -72,15 +72,24 @@ public sealed class BlipLinkOpener
                 bool forward = queue != null && route?.Matches(transfer) == true;
                 if (!forward && (!enabled || permitted?.Invoke(transfer) != true)) { handled.Add(skipKey); Save(); continue; }
                 bool opened = false, allOpened = transfer.LinkOnly;
+                HashSet<string>? launched = null;
                 foreach (var file in transfer.LinkFiles.Take(256))
                 {
                     string fileKey = Hash(scope + ":file:" + transfer.Id + ":" + file);
                     if (handled.Contains(fileKey)) { allOpened = false; continue; }
+                    var shortcut = forward ? null : ReceivedShortcut.Capture(transfer, file, inbox ?? status.DownloadsDirectory);
                     var url = await ReadShortcutAsync(file);
                     if (currentGeneration != generation) return;
                     if (url == null) { allOpened = false; continue; }
                     string key = Hash(scope + ":link:" + transfer.Id + ":" + url.AbsoluteUri);
-                    if (!handled.Add(key)) { handled.Add(fileKey); Save(); continue; }
+                    if (!handled.Add(key))
+                    {
+                        handled.Add(fileKey);
+                        Save();
+                        if (launched?.Contains(key) == true) shortcut?.Discard();
+                        else allOpened = false;
+                        continue;
+                    }
                     handled.Add(fileKey);
                     try
                     {
@@ -90,7 +99,15 @@ public sealed class BlipLinkOpener
                     catch { handled.Remove(key); handled.Remove(fileKey); throw; }
                     if (forward) continue;
                     // Persist the claim first: a failed/uncertain browser request must not replay every poll.
-                    try { await open(url); opened = true; OpenedThisPass++; LastError = ""; }
+                    try
+                    {
+                        await open(url);
+                        opened = true;
+                        OpenedThisPass++;
+                        LastError = "";
+                        (launched ??= new()).Add(key);
+                        shortcut?.Discard();
+                    }
                     catch { allOpened = false; LastError = "A received link could not open. Open its shortcut from Received files or Blip's download folder."; }
                 }
                 if (opened && allOpened) onOpened?.Invoke(transfer.Id);
@@ -145,5 +162,58 @@ public sealed class BlipLinkOpener
             return url;
         }
         catch { return null; } // Missing, incomplete or unsupported shortcuts are never launched as files.
+    }
+}
+
+// Only a confirmed incoming item is disposable. Reading or previewing a shortcut never consumes it.
+internal sealed record ReceivedShortcut(string FileName, long Size, DateTime Created, DateTime Modified)
+{
+    internal static ReceivedShortcut? Capture(BlipTransfer transfer, string location, string? inbox, bool relayDelivery = false)
+    {
+        if (transfer.Direction != "Incoming" || !transfer.ConfirmedComplete || transfer.Dismissed ||
+            !Guid.TryParseExact(transfer.Id, "D", out _)) return null;
+        try
+        {
+            var item = transfer.ReceivedItems.FirstOrDefault(i => i.Path == location && !i.IsDirectory);
+            if (item == null || !item.Name.EndsWith(".url", StringComparison.OrdinalIgnoreCase)) return null;
+            string path = location;
+            if (Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.IsFile)
+            {
+                if (uri.IsUnc || uri.Host.Length != 0) return null;
+                path = uri.LocalPath;
+            }
+            if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") || path.StartsWith("//") ||
+                !path.EndsWith(".url", StringComparison.OrdinalIgnoreCase)) return null;
+            var file = new FileInfo(path);
+            // Relay paths are the verified top-level outputs of the core's deliver command.
+            if (!relayDelivery)
+            {
+                if (string.IsNullOrEmpty(inbox)) return null;
+                string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(inbox));
+                if (!string.Equals(file.DirectoryName, root, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(file.DirectoryName, Path.Combine(root, transfer.Id), StringComparison.OrdinalIgnoreCase)) return null;
+            }
+            var snapshot = Inspect(file);
+            return relayDelivery || snapshot?.Size == item.Size ? snapshot : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
+    }
+
+    private static ReceivedShortcut? Inspect(FileInfo file)
+    {
+        for (var dir = file.Directory; dir != null; dir = dir.Parent)
+            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+        if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length is <= 0 or > 65536) return null;
+        return new(file.FullName, file.Length, file.CreationTimeUtc, file.LastWriteTimeUtc);
+    }
+
+    internal void Discard()
+    {
+        try
+        {
+            // The browser request can yield while another download reuses this name.
+            if (Inspect(new FileInfo(FileName)) == this) File.Delete(FileName);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Keep the file without replaying the link. */ }
     }
 }

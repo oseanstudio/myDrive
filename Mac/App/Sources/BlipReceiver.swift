@@ -384,10 +384,14 @@ struct BlipQueuedSend: Codable, Identifiable {
             var opened = Set<URL>()
             var allOpened = !shortcuts.isEmpty && shortcuts.count == paths.count
             for path in shortcuts {
+                let shortcut = ReceivedShortcut.capture(path, transfer: delivery, inbox: downloadDirectory, relayDelivery: true)
                 let link = await Task.detached { BlipWebLink.read(path) }.value
                 if let link, autoOpen, policy.allows(transport, account: account),
                    selfPeer == owner {
-                    if opened.insert(link).inserted && !NSWorkspace.shared.open(link) { allOpened = false }
+                    if opened.contains(link) || NSWorkspace.shared.open(link) {
+                        opened.insert(link)
+                        shortcut?.discard()
+                    } else { allOpened = false }
                 } else { allOpened = false }
             }
             if allOpened { NotificationCenter.default.post(name: .myDriveBlipNoticeResolved, object: id) }
@@ -789,24 +793,29 @@ struct BlipQueuedSend: Codable, Identifiable {
                 let skip = identity+":skip:"+transfer.id
                 if transfer.dismissed == true || claims.contains(skip) || claims.handledLink(transfer, owner: identity) { continue }
                 guard autoOpen && policy.allows(transfer,account:account) else { try claims.claim(skip); continue }
-                var openedLink = false
+                var openedLinks = Set<URL>()
                 var allOpened = transfer.link_only == true
                 for location in (transfer.link_files ?? []).prefix(256) {
                     let fileKey = identity+":file:"+transfer.id+":"+location
                     if claims.contains(fileKey) { allOpened = false; continue }
-                    guard let url = await Task.detached(operation:{BlipWebLink.read(location)}).value else { allOpened = false; continue }
+                    let inbox = downloadDirectory
+                    let (target, shortcut) = await Task.detached {
+                        let shortcut = ReceivedShortcut.capture(location, transfer: transfer, inbox: inbox)
+                        return (BlipWebLink.read(location), shortcut)
+                    }.value
+                    guard let url = target else { allOpened = false; continue }
                     guard autoOpen && policy.allows(transfer,account:account) && session == identity else { allOpened = false; continue }
                     let open = try claims.claim(identity+":link:"+transfer.id+":"+url.absoluteString)
                     try claims.claim(fileKey)
-                    if open {
-                        if NSWorkspace.shared.open(url) { openedLink = true }
-                        else {
-                            allOpened = false
-                            problem = "The received link could not open. Open it manually from the received folder."
-                        }
+                    if openedLinks.contains(url) || (open && NSWorkspace.shared.open(url)) {
+                        openedLinks.insert(url)
+                        shortcut?.discard()
+                    } else {
+                        allOpened = false
+                        if open { problem = "The received link could not open. Open it manually from the received folder." }
                     }
                 }
-                if openedLink && allOpened {
+                if !openedLinks.isEmpty && allOpened {
                     try claims.recordOpenedLink(transfer, owner: identity)
                     NotificationCenter.default.post(name: .myDriveBlipNoticeResolved, object: transfer.id)
                 }

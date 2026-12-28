@@ -84,6 +84,39 @@ def received_path(item):
         return None
 
 
+def received_shortcut(transfer, location, inbox, relay=False):
+    """Capture the received file before handing its URL to the browser."""
+    item = next((i for i in transfer.get("received_items", []) if i.get("path") == location), None)
+    if not item or item.get("is_directory") or not item.get("name", "").lower().endswith(".url"):
+        return None
+    path = received_path(item)
+    if not path or path.suffix.lower() != ".url" or ".." in path.parts:
+        return None
+    try:
+        stat = path.stat()
+        if not relay and (inbox is None or path.parent not in (Path(inbox), Path(inbox) / transfer["transfer_id"])
+                          or stat.st_size != item.get("size")):
+            return None
+        if 0 < stat.st_size <= 65536:
+            return path, stat
+    except OSError:
+        return None
+
+
+def discard_opened_shortcut(snapshot):
+    if snapshot:
+        path, before = snapshot
+        try:
+            if any(p.is_symlink() for p in path.parents):
+                return
+            after = path.lstat()
+            if (os.path.samestat(before, after) and before.st_size == after.st_size
+                    and before.st_ctime_ns == after.st_ctime_ns):
+                path.unlink()
+        except OSError:
+            pass  # A moved or locked shortcut must never trigger a second launch.
+
+
 class TransferView:
     LIVE = {"Created", "InviteRequested", "Invited", "Pending", "Active", "Paused", "ResumeRequested"}
 
@@ -235,6 +268,18 @@ class TransferView:
     def catalog(self, identity):
         return read_settings("blip-permissions.json", {}).get(identity.partition(":")[0], {})
 
+    def open_received_links(self, urls):
+        opened = Counter()
+        for transfer, uri, shortcuts in urls:
+            if not self.app.preferences.get("blip_open", True) or not self.app.open_uri(uri):
+                continue
+            for shortcut in shortcuts:
+                discard_opened_shortcut(shortcut)
+            identifier = transfer["transfer_id"]
+            opened[identifier] += len(shortcuts)
+            if transfer.get("link_only") and opened[identifier] == len(transfer.get("link_files", [])):
+                self.dismiss_incoming(identifier)
+
     def refresh(self, quiet=True):
         if quiet and monotonic() < self.next_poll:
             return
@@ -318,7 +363,8 @@ class TransferView:
                 links = preferences.get("blip_open", True) and permission.get("links")
                 state = transfer.get("status")
                 locations = transfer.get("link_files", [])
-                if packet(transfer) and not snapshot["status"].get("iroh_id"):
+                delivered = packet(transfer) and not snapshot["status"].get("iroh_id")
+                if delivered:
                     if relay.get("action") != "deliver" or relay.get("id") != transfer_id:
                         continue
                     locations = relay["paths"]
@@ -349,19 +395,26 @@ class TransferView:
                     elif state == "Completed" and completed(transfer) and transfer.get("received_items"):
                         self.clipboard_pending.discard(key)
                         copies.append(transfer)
-                if completed(transfer) and transfer_id not in self.history and links:
+                if state == "Completed" and completed(transfer) and transfer_id not in self.history and links:
                     before = len(receipts)
+                    pending = {}
                     for path in locations[:256]:
                         # A later download may reuse this path. Only retry unreadable shortcuts.
                         location = receipt("link-file", transfer_id, path)
-                        if location in receipts or not (url := link_url(path)):
+                        if location in receipts:
+                            continue
+                        shortcut = received_shortcut(transfer, path, getattr(self.blip, "inbox", None), delivered)
+                        if not (url := link_url(path)):
                             continue
                         receipts.add(location)
                         # Keep existing URL receipts for relocated files and duplicate destinations.
                         destination = receipt("open", transfer_id, url)
                         if destination not in receipts:
                             receipts.add(destination)
-                            urls.append(url)
+                            pending[url] = []
+                        if url in pending:
+                            pending[url].append(shortcut)
+                    urls.extend((transfer, uri, items) for uri, items in pending.items())
                     if len(receipts) != before:
                         save_settings(receipt_file, sorted(receipts))
             return snapshot, urls, notices, copies
@@ -384,9 +437,7 @@ class TransferView:
             if snapshot != self.snapshot or self.error:
                 self.snapshot, self.error = snapshot, ""
                 self.needs_render = True
-            for uri in urls:
-                if self.app.preferences.get("blip_open", True):
-                    self.app.open_uri(uri)
+            self.open_received_links(urls)
             for transfer in notices:
                 if completed(transfer):
                     self.delivery = transfer
