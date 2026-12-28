@@ -168,12 +168,12 @@ public sealed partial class MainWindow
         if(B(folder,"paused"))return PausedFolderLabel(folder);
         if(HasFolderError(folder))return "Needs attention";
         var stats=FolderStats(folder);var state=S(stats,"state","Unknown");
-        if(N(stats,"needFiles")>0)return $"{N(stats,"needFiles"):N0} files pending";
+        if(N(stats,"needFiles")>0)return CountLabel(N(stats,"needFiles"),"file")+" pending";
         if(state.Contains("scan"))return "Checking changes";
         if(state=="syncing")return "Syncing";
         if(state!="idle")return state;
         var members=folder.TryGetProperty("device_ids",out var ids)?ids.EnumerateArray().Select(v=>v.GetString()).ToHashSet():new HashSet<string?>();
-        return peers.Any(p=>p.Connected&&members.Contains(p.Id))?"Local up to date":"Available offline";
+        return peers.Any(p=>p.Connected&&members.Contains(p.Id))?"Up to date":"Available offline";
     }
     private MenuFlyout SyncFolderMenu(JsonElement folder)
     {

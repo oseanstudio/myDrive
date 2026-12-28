@@ -271,7 +271,8 @@ struct FolderRow: View {
                     HStack(spacing: 5) {
                         Text(captionText).foregroundStyle(captionColor).layoutPriority(1)
                         if let snapshot = app.snapshot {
-                            Text(snapshot.peerCaption(for: folder))
+                            Text(snapshot.peerCaption(for: folder, compact: true))
+                                .accessibilityLabel(peerHelp)
                                 .foregroundStyle(.secondary).truncationMode(.middle)
                         }
                     }.font(.system(size: 11)).lineLimit(1).help(peerHelp)
@@ -333,7 +334,7 @@ struct FolderRow: View {
         case "syncing": return "Syncing"
         case "idle":
             let remoteConnected = app.snapshot?.peers(for: folder).contains { $0.state == "Connected" } ?? false
-            return remoteConnected ? "Local up to date" : "Available offline"
+            return remoteConnected ? "Up to date" : "Available offline"
         case "": return "Unavailable"
         default: return folder.status.state.capitalized
         }

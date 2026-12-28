@@ -33,12 +33,13 @@ VERSION_FILE = Path(__file__).with_name("version.txt")
 VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.is_file() else "0.4.17"
 
 
-def sync_route(mode, peers):
+def sync_route(mode, peers, compact=False):
+    prefix = "" if compact else "This device "
     return {
-        "sendonly": f"This device → {peers}",
-        "receiveonly": f"This device ← {peers}",
-        "receiveencrypted": f"This device ← {peers}",
-        "sendreceive": f"This device ↔ {peers}",
+        "sendonly": f"{prefix}→ {peers}",
+        "receiveonly": f"{prefix}← {peers}",
+        "receiveencrypted": f"{prefix}← {peers}",
+        "sendreceive": f"{prefix}↔ {peers}",
     }.get(mode, peers)
 
 
@@ -1055,7 +1056,7 @@ class MyDrive(Gtk.Application):
             mode = folder.get("type")
             detail = " · ".join([state] + ([f"{need} pending"] if need else []))
             if peers:
-                detail += "\n" + sync_route(mode, ", ".join(peers))
+                detail += "  " + sync_route(mode, ", ".join(peers), compact=True)
             actions = menu([
                 ("Manage sharing…", lambda f=folder: self.review_sync_share(f["path"], f["id"])),
                 ("Pause" if not folder.get("paused") else "Resume",

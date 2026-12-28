@@ -176,11 +176,11 @@ public sealed partial class MainWindow
         finally { reviewingSyncShare = false; }
     }
 
-    private static string SyncRoute(string mode, string peers) => mode switch
+    private static string SyncRoute(string mode, string peers, bool compact = false) => mode switch
     {
-        "sendonly" => "This device → " + peers,
-        "receiveonly" or "receiveencrypted" => "This device ← " + peers,
-        "sendreceive" => "This device ↔ " + peers,
+        "sendonly" => (compact ? "" : "This device ") + "→ " + peers,
+        "receiveonly" or "receiveencrypted" => (compact ? "" : "This device ") + "← " + peers,
+        "sendreceive" => (compact ? "" : "This device ") + "↔ " + peers,
         _ => peers
     };
 

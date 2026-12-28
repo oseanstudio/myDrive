@@ -20,6 +20,7 @@ extension [String: Any] {
         let both=snapshot("sendreceive", ["self","mac","pc"])
         precondition(both.peers(for:both.folders[0]).map(\.name)==["MacBook","PC"])
         precondition(both.peerCaption(for:both.folders[0])=="This device ↔ MacBook, PC (offline)")
+        precondition(both.peerCaption(for: both.folders[0], compact: true) == "↔ MacBook, PC (offline)")
         let send=snapshot("sendonly", ["self","mac"])
         precondition(send.peerCaption(for:send.folders[0])=="This device → MacBook")
         let receive=snapshot("receiveonly", ["self","pc"])

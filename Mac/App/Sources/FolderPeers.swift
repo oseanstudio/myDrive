@@ -7,11 +7,12 @@ struct FolderPeer: Identifiable {
 }
 
 enum FolderFlow {
-    static func route(_ mode: String, peers: String) -> String {
+    static func route(_ mode: String, peers: String, compact: Bool = false) -> String {
+        let prefix = compact ? "" : "This device "
         switch mode {
-        case "sendonly": return "This device → " + peers
-        case "receiveonly", "receiveencrypted": return "This device ← " + peers
-        case "sendreceive": return "This device ↔ " + peers
+        case "sendonly": return prefix + "→ " + peers
+        case "receiveonly", "receiveencrypted": return prefix + "← " + peers
+        case "sendreceive": return prefix + "↔ " + peers
         default: return peers
         }
     }
@@ -38,10 +39,10 @@ extension Snapshot {
             return FolderPeer(id: id, name: String(id.prefix(7)), state: "Unavailable")
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
-    func peerCaption(for folder: SyncthingFolder) -> String {
+    func peerCaption(for folder: SyncthingFolder, compact: Bool = false) -> String {
         let shared = peers(for: folder)
         if shared.isEmpty { return folder.deviceCount > 1 ? "Shared devices unavailable" : "Not shared with another device" }
         let names = shared.map { $0.name + ($0.state == "Connected" ? "" : " (" + $0.state.lowercased() + ")") }
-        return FolderFlow.route(folder.type, peers: names.joined(separator: ", "))
+        return FolderFlow.route(folder.type, peers: names.joined(separator: ", "), compact: compact)
     }
 }
