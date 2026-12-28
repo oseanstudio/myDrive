@@ -81,65 +81,48 @@ struct DialogContainer: View {
 struct ShareDialog: View {
     @EnvironmentObject var app: AppState
     let close: () -> Void
-    @State private var path = PrefStore.shared.preferences.lastSyncFolder
-    @State private var deviceId = PrefStore.shared.preferences.lastSyncDevice
+    @State private var deviceId = ""
     @State private var skipBuild = true
 
     private var devices: [SyncthingDevice] {
         (app.snapshot?.devices ?? []).filter { !$0.isLocal && !$0.paused }
+            .sorted { $0.connected && !$1.connected }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField("Folder", text: $path)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-                .disabled(app.busy != nil)
-            HStack(spacing: 6) {
-                Button("Choose…") {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    if panel.runMyDrivePicker() == .OK, let url = panel.url {
-                        path = url.path
+        let path = app.shareFolderPath
+        let selected = devices.first { $0.deviceID == deviceId }
+        VStack(alignment: .leading, spacing: 10) {
+            Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "folder")
+                .font(.headline).lineLimit(1).truncationMode(.middle).help(path)
+            if devices.isEmpty {
+                Text("Add or resume a device in Syncthing to share this folder.")
+                Button("Open Syncthing", action: app.openSyncthingWeb)
+            } else {
+                Picker("Sync with", selection: $deviceId) {
+                    if selected == nil { Text("Choose a device").tag("") }
+                    ForEach(devices) { device in
+                        Text(device.displayName + (device.connected ? "" : " (offline)")).tag(device.deviceID)
                     }
                 }
-                .font(.system(size: 11))
-                .controlSize(.small)
-                Button("This project") { path = Paths.projectFolder() }
-                    .font(.system(size: 11))
-                    .controlSize(.small)
-                Spacer()
-            }
-            Picker("Share with", selection: $deviceId) {
-                ForEach(devices) { device in
-                    Text(device.displayName).tag(device.deviceID)
+                Text("Accept the folder on the other device to start two-way sync.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                DisclosureGroup("Options") {
+                    Toggle("Skip build and cache folders", isOn: $skipBuild)
                 }
             }
-            .font(.system(size: 12))
-            Toggle("Skip build, SDK and cache folders", isOn: $skipBuild)
-                .font(.system(size: 11))
-            Text("Subfolders can sync with different devices from their parent. New shares skip generated build/cache folders when selected; existing rules are preserved. Accept new shares on the other device.")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button("Cancel") { close() }
-                    .font(.system(size: 12))
-                Button("Start syncing") {
-                    app.shareFolder(path: path, deviceId: deviceId, skipBuild: skipBuild)
+                Button("Cancel", action: close)
+                Button("Sync folder") {
+                    guard let selected else { return }
+                    app.shareFolder(path: path, deviceId: selected.deviceID, skipBuild: skipBuild)
                     close()
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .disabled(path.isEmpty || deviceId.isEmpty || app.busy != nil)
+                }.disabled(path.isEmpty || selected == nil)
             }
-        }
+        }.font(.system(size: 12)).controlSize(.small).disabled(app.busy != nil)
         .onAppear {
-            if !app.shareFolderPath.isEmpty {path=app.shareFolderPath;app.shareFolderPath=""}
-            if !devices.contains(where: { $0.deviceID == deviceId }) {
-                deviceId = devices.first(where: { $0.connected })?.deviceID
-                    ?? devices.first?.deviceID ?? ""
-            }
+            if devices.count == 1 { deviceId = devices[0].deviceID }
         }
     }
 }
@@ -151,7 +134,7 @@ private struct ShareExistingSyncFolder: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Currently sharing with").font(.caption.weight(.semibold))
+            Text("Shared with").font(.caption.weight(.semibold))
             if folder.current.isEmpty {
                 Text("No other devices").font(.caption).foregroundStyle(.secondary)
             }

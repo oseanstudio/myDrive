@@ -11,7 +11,11 @@ public sealed partial class MainWindow
     {
         if (busy || modalDepth > 0 || paths.Count is 0 or > 256 || diagnosticMode) return;
         NavigateQuick("sync");
-        if (paths.Count == 1 && Directory.Exists(paths[0]) && await ReviewSyncShare(paths[0])) return;
+        if (paths.Count == 1 && Directory.Exists(paths[0]))
+        {
+            await ShowQuickShare(paths[0]);
+            return;
+        }
         if (!syncSnapshot.HasValue)
             syncSnapshot = await SyncthingService.Call("snapshot", new { }, CancellationToken.None);
         var devices = QuickPeers(includePaused: false);

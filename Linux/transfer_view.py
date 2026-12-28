@@ -596,11 +596,6 @@ class TransferView:
         identity = self.owner(self.snapshot)
         if self.error:
             self.page.append(Gtk.Label(label=self.error, xalign=0, wrap=True, max_width_chars=38))
-        if self.is_iroh and identity:
-            modes = Gtk.Box(spacing=6)
-            modes.append(button("Iroh devices", self.iroh_devices))
-            modes.append(button("Usernames", self.iroh_usernames))
-            self.page.append(modes)
         if self.error and not getattr(self.blip, "iroh", False) and getattr(self.blip, "arguments", None) is None:
             self.page.append(button("Set up Blip…", self.set_up_blip))
         status = self.snapshot.get("status", {})
@@ -611,8 +606,14 @@ class TransferView:
         actions = Gtk.Box(spacing=6)
         actions.append(button("Send…", self.choose_files))
         actions.append(button("Paste and send", self.paste))
-        actions.append(menu([("Send folder…", lambda: self.choose_files(folder=True)),
-                             ("Received files", lambda: self.app.open_path(self.blip.inbox))]))
+        extra = [("Send folder…", lambda: self.choose_files(folder=True)),
+                 ("Received files", lambda: self.app.open_path(self.blip.inbox))]
+        if self.is_iroh and identity:
+            add = menu([("Find by username", self.iroh_usernames), ("Pair by ID", self.iroh_devices)])
+            add.set_label("Add device")
+            actions.append(add)
+            extra.extend([("Devices and relays", self.iroh_devices), ("Manage username", self.iroh_usernames)])
+        actions.append(menu(extra))
         self.page.append(actions)
         names = self.names(self.snapshot.get("devices", []), self.catalog(identity))
         if self.recipient_owner != identity:
@@ -634,7 +635,15 @@ class TransferView:
         find.connect("clicked", lambda *_: self.search_recipients(immediate=True))
         search.append(find)
         search.set_sensitive(bool(identity))
-        self.page.append(search)
+        if not self.is_iroh:
+            self.page.append(search)
+        elif len(self.snapshot.get("devices", [])) > 5 or self.recipient_entry.get_text():
+            self.recipient_entry.set_placeholder_text("Find paired devices")
+            search.remove(find)
+            self.page.append(search)
+        else:
+            search.remove(self.recipient_entry)
+            focused = False
         self.page.append(self.recipient_rows)
         self.render_recipient_rows()
         if focused and identity:
@@ -1446,7 +1455,7 @@ class TransferView:
         box.set_selection_mode(Gtk.SelectionMode.NONE)
         entries = list(devices.items())
         if not entries:
-            self.app.announce("Pair a device in Iroh devices first." if self.is_iroh else "No Blip recipient devices are available.")
+            self.app.announce("Choose Add device to pair another computer." if self.is_iroh else "No Blip recipient devices are available.")
             cancelled()
             return
         dialog = Gtk.Dialog(title="Send with Iroh" if self.is_iroh else "Send with Blip", transient_for=self.app.window, modal=True)

@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 struct BlipView: View {
     @ObservedObject var receiver: BlipReceiver
     var incomingNoticeID: String? = nil
-    @State private var showIroh = false
-    @State private var showUsernames = false
+    private enum DevicePanel { case add, manage, username }
+    @State private var panel: DevicePanel?
     @State private var query = ""
     @State private var dropPeer: String?
     @State private var permissionSender: String?
@@ -18,17 +18,38 @@ struct BlipView: View {
     private var recipientsView: some View {
         LazyVStack(alignment: .leading, spacing: 8) {
             if receiver.iroh {
-                HStack {
-                    Button(showIroh ? "Done" : "Iroh devices") { showIroh.toggle() }
-                    Button("Usernames") { showUsernames.toggle() }
-                }.controlSize(.small).disabled(!receiver.connected)
+                HStack(spacing: 6) {
+                    Button(action: receiver.openReceived) {
+                        Image(systemName: "folder").frame(width: 18, height: 20)
+                    }.help("Open downloads").accessibilityLabel("Open downloads")
+                    Spacer()
+                    if panel != nil {
+                        Button("Done") { panel = nil }
+                    } else {
+                        Button("Add device") { panel = .add }.disabled(!receiver.connected)
+                        Menu {
+                            Button("Devices and relays") { panel = .manage }
+                            Button("Manage username") { panel = .username }
+                        } label: { Image(systemName: "ellipsis.circle").frame(width: 22, height: 22) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("Device options").help("Device options").disabled(!receiver.connected)
+                    }
+                }.controlSize(.small)
+                if panel == .add || panel == .username {
+                    IrohUsernamesView(receiver: receiver, managing: panel == .username)
+                    if panel == .add {
+                        Button("Pair by ID instead") { panel = .manage }.buttonStyle(.link)
+                    }
+                } else if panel == .manage {
+                    IrohDevicesView(receiver: receiver)
+                } else if receiver.connected && receiver.recipients.isEmpty {
+                    Text("Add a device to send files and links.").font(.caption).foregroundStyle(.secondary)
+                }
             }
-            if receiver.iroh && showUsernames { IrohUsernamesView(receiver: receiver) }
-            if receiver.iroh && showIroh { IrohDevicesView(receiver: receiver) }
             if !receiver.connected {
                 Text(receiver.state).font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            searchRow
+            if !receiver.iroh || receiver.recipients.count > 5 || !query.isEmpty { searchRow }
             if receiver.connected { recipientPanel }
             if !receiver.iroh && receiver.canSetUpBlip {
                 Button("Set up Blip…", action: receiver.setUpBlip).controlSize(.small)
@@ -57,14 +78,13 @@ struct BlipView: View {
 
     private var searchRow: some View {
         HStack(spacing: 6) {
-            Button(action: receiver.openReceived) {
-                Image(systemName: "folder").frame(width: 18, height: 20)
+            if !receiver.iroh {
+                Button(action: receiver.openReceived) {
+                    Image(systemName: "folder").frame(width: 18, height: 20)
+                }.controlSize(.small).accessibilityLabel("Open downloads").help("Open downloads")
             }
-            .controlSize(.small)
-            .accessibilityLabel("Open downloads in Finder")
-            .help("Open downloads in Finder")
 
-            BlipSearchField(text: Binding(get: { query }, set: { text in
+            BlipSearchField(iroh: receiver.iroh, text: Binding(get: { query }, set: { text in
                 query = text
                 receiver.suggestRecipients(text)
             })) { receiver.suggestRecipients(query, immediate: true) }
@@ -110,7 +130,7 @@ struct BlipView: View {
                 let contacts = receiver.iroh ? [] : contactGroups(available, excluding: account)
                 unlistedSends(excluding: mine.map(\.peer) + contacts.flatMap { [$0.id + ":"] + $0.devices.map(\.peer) })
                 if !mine.isEmpty {
-                    Text(receiver.iroh ? "Paired devices" : "My devices").font(.caption).fontWeight(.semibold)
+                    if !receiver.iroh { Text("My devices").font(.caption).fontWeight(.semibold) }
                     ForEach(mine) { device in
                         recipientRow(deviceTitle(device, among: mine), peer: device, deviceShortcut: true)
                     }
@@ -481,6 +501,7 @@ struct BlipView: View {
 }
 
 private struct BlipSearchField: NSViewRepresentable {
+    let iroh: Bool
     @Binding var text: String
     var submit: () -> Void
 
@@ -488,9 +509,9 @@ private struct BlipSearchField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
-        field.placeholderString = "Find people & devices"
-        field.toolTip = "Search by name, email address, or device name"
-        field.setAccessibilityLabel("Find people & devices")
+        field.placeholderString = iroh ? "Find paired devices" : "Find people & devices"
+        field.toolTip = iroh ? "Search by device name" : "Search by name, email address, or device name"
+        field.setAccessibilityLabel(field.placeholderString)
         field.delegate = context.coordinator
         field.target = context.coordinator
         field.action = #selector(Coordinator.search(_:))

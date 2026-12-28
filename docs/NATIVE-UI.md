@@ -19,7 +19,7 @@ The user's priority is a much smaller popup with useful information clear at a g
 
 The popup uses a solid, fixed 344 × 420 logical-unit footprint, including native forms. The trailing header icon opens the full window. Long forms scroll within the fixed footprint. Position is chosen once on open from the tray anchor. Reopening can anchor again, and a changed monitor work area can clamp the popup back on-screen. Window sizes scale with monitor DPI.
 
-Folder and sync-file rows have a 44-unit minimum height, about 50 including spacing. Icon targets are 28 × 28 with accessible labels. The compact header provides direct tabs for Blip, Syncthing, SMB Drives, Activity, and Settings. The + menu provides quick actions and Quit.
+Folder and sync-file rows have a 44-unit minimum height, about 50 including spacing. Icon targets are 28 × 28 with accessible labels. The compact header provides direct tabs for Iroh, Blip, Syncthing, SMB, Activity, and Settings. The + menu provides quick actions and Quit.
 
 Folder and sync-file lists now use native ListView virtualization. Status polling updates stable folder models and the compact summary rather than recreating the page; hidden windows receive data/tray updates without rebuilding their controls. The normal Windows tray mark is a filled myDrive cloud with the wordmark cut out, following the system taskbar theme and contrast mode independently of the app theme. Pending/error states retain small colored badges and explicit tooltips. The separate app logo is a cloud containing “my”; editable SVG and multi-resolution ICO assets are in `Windows/App/Assets`, and the macOS build uses the matching PNG to produce its app icon.
 
@@ -46,3 +46,7 @@ Check empty, one-item and long lists; long names/paths; pending/error/offline/pa
 Use **SMB Drives** for the view tab, full-window navigation and file-browser Back action. Connection remains the term for an individual saved server or share.
 
 **Show errors** and **Pending files** navigate to a regular Sync detail page inside the same popup or full window. Keep the main header, dimensions and native row style; provide Back and Refresh. Read-only folder details must not replace the app with a modal ContentDialog or separate dialog shell. Show loading and request-failure states distinctly from an empty error list. Outside-click dismissal retains the normal popup behavior. Windows native rendering checks cover this flow; matching Mac source changes require later Mac compilation/runtime checks.
+
+## Folder sync
+
+Choose **Syncthing** and **Sync a folder**, then pick a local folder. If the folder already syncs, review who shares it. For a new folder, choose the other device and confirm. Accept the invitation on that device and choose where to keep the copy. Two-way sync propagates edits and deletions from either side. Review incoming requests from the incoming folders count. Use the menu beside a folder to manage sharing or check its progress.

@@ -15,8 +15,6 @@ public sealed partial class MainWindow
     private string SyncSignature()=>JsonSerializer.Serialize(new{syncFailure,version=syncSnapshot.HasValue?S(syncSnapshot.Value,"version"):"",folders=syncSnapshot.HasValue?Items(syncSnapshot.Value,"folders").ToArray():Array.Empty<JsonElement>(),devices=syncSnapshot.HasValue?Items(syncSnapshot.Value,"devices").Select(d=>new{id=S(d,"deviceID"),name=S(d,"name"),local=B(d,"is_local"),paused=B(d,"paused"),connected=d.TryGetProperty("connection",out var c)&&B(c,"connected")}).ToArray():null});
     private readonly DispatcherTimer syncTimer=new(){Interval=TimeSpan.FromSeconds(20)};
     private long lastSyncRefresh = -120_000;
-    private string syncSharePath=Preferences.Current.LastSyncFolder.Length>0?Preferences.Current.LastSyncFolder:SyncthingService.ProjectFolder();
-    private string syncShareDevice=Preferences.Current.LastSyncDevice;
     private List<SyncRule> syncRules=new();
     private List<string> syncExpectedIgnore=new();
     private sealed record Peer(string Id,string Name,bool Connected){public override string ToString()=>Name+(Connected?" · Connected":" · Offline");}
@@ -56,7 +54,7 @@ public sealed partial class MainWindow
         syncRenderedSignature=SyncSignature();
         if(compact){RenderQuickSync();return;}
         page.Children.Add(CreateSyncOfferButton());
-        if(compact)page.Children.Add(Text(SyncViewName,23,true));else Heading(SyncViewName,"");
+        Heading(SyncViewName,"");
         if(syncSnapshot==null)
         {
             var setup=new StackPanel{Spacing=12};setup.Children.Add(Text(syncFailure.Length>0?"Connect to Syncthing":"Connecting to Syncthing…",18,true));setup.Children.Add(Text(syncFailure.Length>0?syncFailure:"Starting the background sync engine. First-time setup may download Syncthing."));setup.Children.Add(Button("Refresh",()=>_=RefreshSyncthing(),true));setup.Children.Add(Button("Connection settings",()=>_=EditSyncthingConnection()));page.Children.Add(Card(setup));return;
@@ -64,16 +62,13 @@ public sealed partial class MainWindow
         var snapshot=syncSnapshot.Value;
         var issueCount = FoldersNeedingAttention().Count();
         if (syncFailure.Length == 0 && issueCount > 0) page.Children.Add(SyncAttentionLink(FolderAttentionTitle(issueCount)));
-        var peers=Items(snapshot,"devices").Where(d=>!B(d,"is_local")).Select(d=>new Peer(S(d,"deviceID"),S(d,"name","Unnamed device"),d.TryGetProperty("connection",out var c)&&B(c,"connected"))).OrderByDescending(p=>p.Connected).ThenBy(p=>p.Name).ToList();
-        var share=new StackPanel{Spacing=10};share.Children.Add(Text("Sync a folder",18,true));
-        var pathBox=new TextBox{Header=compact?null:"Folder",Text=syncSharePath,PlaceholderText="Choose a local folder"};pathBox.TextChanged+=(_,_)=>syncSharePath=pathBox.Text;ToolTipService.SetToolTip(pathBox,"Folder to sync");
-        share.Children.Add(pathBox);
-        var choose=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};choose.Children.Add(Button(compact?"Choose…":"Choose folder…",async()=>{if(busy)return;var picker=new FolderPicker();InitializeWithWindow.Initialize(picker,hwnd);picker.FileTypeFilter.Add("*");var folder=await Modal(async()=>await picker.PickSingleFolderAsync());if(folder!=null){syncSharePath=folder.Path;pathBox.Text=folder.Path;}}));choose.Children.Add(Button(compact?"Project":"This project",()=>{syncSharePath=SyncthingService.ProjectFolder();pathBox.Text=syncSharePath;}));if(!compact)share.Children.Add(choose);
-        var device=new ComboBox{Header=compact?null:"Sync with",PlaceholderText="Choose a connected device",ItemsSource=peers,HorizontalAlignment=HorizontalAlignment.Stretch};ToolTipService.SetToolTip(device,"Sync with this device");device.SelectedItem=peers.FirstOrDefault(p=>p.Id==syncShareDevice)??peers.FirstOrDefault(p=>p.Connected)??peers.FirstOrDefault();device.SelectionChanged+=(_,_)=>syncShareDevice=(device.SelectedItem as Peer)?.Id??"";if(device.SelectedItem is Peer selected)syncShareDevice=selected.Id;share.Children.Add(device);
-        var skipBuild=new CheckBox{Content="Skip build, SDK and cache folders",IsChecked=true};ToolTipService.SetToolTip(skipBuild,"For a new sync folder: skips .tools, build, Core/target, node_modules, bin, obj and __pycache__. Existing folder rules are preserved.");if(!compact)share.Children.Add(skipBuild);
-        var start=Button("Start syncing",()=>_=ShareFolder(pathBox.Text,(device.SelectedItem as Peer)?.Id??"",skipBuild.IsChecked==true),true);start.IsEnabled=peers.Count>0;if(compact){choose.Children.Insert(0,start);share.Children.Add(choose);}else share.Children.Add(start);
-        if(!compact)share.Children.Add(Text("A new share may need acceptance on the other device. Existing files are kept when you pause or exclude them.",12));page.Children.Add(Card(share));
-        var tools=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};tools.Children.Add(Button("Refresh",()=>_=RefreshSyncthing()));tools.Children.Add(Button("Open Syncthing",OpenSyncthing));tools.Children.Add(Button("SMB share…",()=>_=OpenSmbShare()));page.Children.Add(tools);
+        var peers = QuickPeers();
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        tools.Children.Add(Button("Sync a folder", () => _ = ShowQuickShare(), true));
+        var more = Button("Sync tools", () => {});
+        more.Flyout = SyncTools();
+        tools.Children.Add(more);
+        page.Children.Add(tools);
         if(syncFailure.Length>0)page.Children.Add(Text("Last refresh failed: "+syncFailure,12));
         if (S(snapshot, "scheduled_pause_error") is { Length: > 0 } pauseError)
             page.Children.Add(Text(pauseError, 12));
@@ -93,14 +88,12 @@ public sealed partial class MainWindow
             }
             if(folder.TryGetProperty("status",out statusData)){card.Children.Add(Text($"{N(statusData,"localFiles"):N0} files on this computer · {Bytes(N(statusData,"localBytes"))}"+(N(statusData,"needFiles")>0?$"\n{N(statusData,"needFiles"):N0} files / {Bytes(N(statusData,"needBytes"))} remaining":""),12));if(N(statusData,"pullErrors")>0)card.Children.Add(Text($"{N(statusData,"pullErrors")} file errors need attention",12,true));}
             var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=7};actions.Children.Add(Button("Choose files",()=>_=OpenSyncFolder(id,label,""),true));actions.Children.Add(Button(paused?"Resume":"Pause",()=>_=PauseSyncFolder(id,!paused,label)));
-            var more=new Button{Content="···"};var flyout=new MenuFlyout();void Menu(string text,Action action){var item=new MenuFlyoutItem{Text=text};item.Click+=(_,_)=>action();flyout.Items.Add(item);}
-            Menu("Manage sharing…",()=>_=ReviewSyncShare(S(folder,"path"),id));
-            Menu("Device progress",()=>_=ShowSyncInfo(id,"device_progress","Device progress"));
-            Menu("Pause until…",()=>_=ChooseSyncPause(folder));
-            Menu("Rescan",()=>_=SyncAction("scan",new{folder_id=id},"Rescan "+label));Menu("Show errors",()=>_=ShowSyncInfo(id,"errors","Folder errors"));Menu("Pending files",()=>_=ShowSyncInfo(id,"need","Pending files"));Menu("Saved versions",()=>_=ShowSyncVersions(id,label));Menu("Protect version history",()=>_=SyncAction("protect",new{folder_id=id},"Protect history for "+label));Menu("Open local folder",()=>OpenPath(S(folder,"path")));flyout.Items.Add(new MenuFlyoutSeparator());Menu("Stop syncing folder…",()=>_=StopSyncFolder(id,label,S(folder,"path")));more.Flyout=flyout;actions.Children.Add(more);card.Children.Add(actions);page.Children.Add(Card(card));
+            var options = QuickIcon("\uE712", "Actions for " + label, () => {});
+            options.Flyout = SyncFolderMenu(folder);
+            actions.Children.Add(options);
+            card.Children.Add(actions);
+            page.Children.Add(Card(card));
         }
-        var deviceCard=new StackPanel{Spacing=8};deviceCard.Children.Add(Text("Your devices",18,true));foreach(var peer in peers)deviceCard.Children.Add(Text((peer.Connected?"●  ":"○  ")+peer.Name+(peer.Connected?" · Connected":" · Offline"),13));deviceCard.Children.Add(Text("Syncthing "+S(snapshot,"version")+" · Status refreshes while this view is open",12));page.Children.Add(Card(deviceCard));
-        if(compact)page.Children.Add(new Expander{Header="Sharing options",Content=skipBuild,HorizontalAlignment=HorizontalAlignment.Stretch});
     }
     private static string PausedFolderLabel(JsonElement folder)
     {
@@ -138,7 +131,7 @@ public sealed partial class MainWindow
         await Run("Start syncing folder",async token=>{
             var result=await SyncthingService.Call("share",new{local_path=folder,device_id=device,skip_build=skipBuild},token);
             Preferences.Current.LastSyncFolder=folder;Preferences.Current.LastSyncDevice=device;Preferences.Save();
-            Info("Folder offered to "+S(result,"device_name","your device"),(B(result,"nested")?"Only this folder was offered; the overlapping folders' devices and selections stay unchanged. ":"")+"For a new share, review it under Syncthing on the other device.");
+            Info("Folder offered to "+S(result,"device_name","your device"),(B(result,"nested")?"Other folders and their sharing settings are unchanged. ":"")+"Accept it in Syncthing on the other device.");
             await RefreshSyncthing();
         });
     }

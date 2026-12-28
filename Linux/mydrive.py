@@ -89,6 +89,7 @@ class MyDrive(Gtk.Application):
         self.last_sync_refresh = float("-inf")
         self.last_offer_refresh = float("-inf")
         self.sync_offers = []
+        self.offers_expanded = False
         self.stopping = False
         self.show_update_result = False
         self.checking_for_update = False
@@ -946,6 +947,7 @@ class MyDrive(Gtk.Application):
         self.work("sync", "Check incoming folders", lambda: self.sync.request("pending_folders"), updated, quiet=True)
 
     def open_sync_offers(self):
+        self.offers_expanded = True
         self.browse = None
         self.sync_attention = False
         self.sync_issue_folder = None
@@ -1013,12 +1015,22 @@ class MyDrive(Gtk.Application):
     def render_sync(self, error=None):
         page = self.pages["Sync"]
         clear(page)
-        version = self.snapshot.get("version", "")
-        page.append(row("Syncthing", version, button("Refresh", self.refresh_sync)))
-        for offer in self.sync_offers:
-            page.append(row(offer["label"] or offer["folder_id"], "From " + self.sync_offer_sender(offer),
-                            button("Review", lambda offer=offer: self.review_sync_offer(offer)),
-                            button("Decline", lambda offer=offer: self.decline_sync_offer(offer))))
+        page.append(row("Syncthing", "", button("Sync a folder", self.share_folder),
+                        menu([("Refresh", self.refresh_sync)], title="Sync tools")))
+        if self.sync_offers:
+            count = len(self.sync_offers)
+            requests = Gtk.Expander(label="1 incoming folder" if count == 1 else f"{count} incoming folders")
+            requests.set_expanded(self.offers_expanded)
+            requests.connect("notify::expanded", lambda widget, *_: setattr(self, "offers_expanded", widget.get_expanded()))
+            offers = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            for offer in self.sync_offers:
+                offers.append(row(offer["label"] or offer["folder_id"], "From " + self.sync_offer_sender(offer),
+                                  button("Review", lambda offer=offer: self.review_sync_offer(offer)),
+                                  button("Decline", lambda offer=offer: self.decline_sync_offer(offer))))
+            requests.set_child(offers)
+            page.append(requests)
+        else:
+            self.offers_expanded = False
         if warning := error or self.snapshot.get("scheduled_pause_error"):
             page.append(Gtk.Label(label=warning, xalign=0, wrap=True, max_width_chars=42))
         folders = self.snapshot.get("folders", [])
@@ -1134,17 +1146,21 @@ class MyDrive(Gtk.Application):
                      lambda: self.sync_action(folder, "stop", expected_path=folder.get("path", "")))
 
     def share_folder(self, path=None):
-        devices = [d for d in self.snapshot.get("devices", []) if not d.get("is_local")]
-        if not devices:
-            self.announce("Add a device in Syncthing first, then refresh Sync.")
-            return
         if path is None:
+            self.stack.set_visible_child_name("Sync")
             self.files("Choose a folder to sync", Gtk.FileChooserAction.SELECT_FOLDER,
-                       lambda paths: self.share_folder(paths[0]))
+                       lambda paths: self.review_sync_share(str(paths[0]), on_new=lambda: self.share_folder(paths[0])))
+            return
+        devices = [d for d in self.snapshot.get("devices", []) if not d.get("is_local") and not d.get("paused")]
+        if not devices:
+            self.announce("Add or resume a device in Syncthing, then refresh Sync.")
             return
         peers = Gtk.ListBox()
         for device in devices:
             peers.append(label(device.get("name") or device["deviceID"]))
+        if len(devices) == 1:
+            peers.select_row(peers.get_row_at_index(0))
+
         def selected():
             active = peers.get_selected_row()
             if active is None:
@@ -1152,11 +1168,11 @@ class MyDrive(Gtk.Application):
             payload = {"local_path": str(path), "device_id": devices[active.get_index()]["deviceID"]}
             def preview(result):
                 detail = f"Share {Path(path).name} with {devices[active.get_index()].get('name') or 'this device'}?"
-                self.confirm("Sync this folder?", detail, "Start syncing",
+                self.confirm("Sync this folder?", detail + "\nAccept on the other device to start two-way sync.", "Sync folder",
                              lambda: self.work("sync", "Share folder", lambda: self.sync.request("share", **payload),
                                                lambda _: self.refresh_sync(quiet=True)))
             self.work("sync", "Check folder", lambda: self.sync.request("share.preview", **payload), preview)
-        self.dialog("Choose a sync device", "Continue", [self.scrolled_list(peers)], selected)
+        self.dialog("Sync a folder", "Continue", [label(Path(path).name), label("Sync with"), self.scrolled_list(peers)], selected)
 
     @staticmethod
     def scrolled_list(child, height=200):
@@ -1571,7 +1587,11 @@ class MyDrive(Gtk.Application):
         self.sync = FixtureSync()
         self.sync_offers = [{"folder_id": "offered", "device_id": "device", "label": "Incoming studio folder"}]
         self.render_sync()
-        offer_row = self.pages["Sync"].get_first_child().get_next_sibling()
+        requests = self.pages["Sync"].get_first_child().get_next_sibling()
+        assert isinstance(requests, Gtk.Expander) and not requests.get_expanded()
+        requests.set_expanded(True)
+        assert self.offers_expanded
+        offer_row = requests.get_child().get_first_child()
         assert offer_row.get_last_child().get_label() == "Decline"
         assert offer_row.get_last_child().get_prev_sibling().get_label() == "Review"
         assert self.sync_offer_sender(self.sync_offers[0]) == "Studio laptop"

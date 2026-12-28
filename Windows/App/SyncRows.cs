@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         public string Hint {get;private set;}="";
         public string PauseGlyph {get;private set;}="";
         public string PauseLabel {get;private set;}="";
-        public string OpenLabel=>"Open "+Label+"; "+Detail+(PeerDetail.Length==0?"":"; "+PeerDetail);
+        public string OpenLabel=>"Open "+Label+"; "+Detail;
         public string SyncLabel=>(OnDemand ? "Keep offline: " : "Sync ") + Label;
         public string StopLabel=>(OnDemand ? "Unpin " : "Stop syncing ") + Label + "; keep copies";
         public string SyncButtonText => OnDemand ? "Pin" : "Sync";
@@ -80,7 +80,7 @@ public sealed partial class MainWindow
           <Grid MinHeight="44" ColumnSpacing="3" Padding="2,3">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <Button Command="{Binding Open}" ToolTipService.ToolTip="{Binding Hint}" AutomationProperties.Name="{Binding OpenLabel}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="3,1" MinWidth="0">
-              <StackPanel Spacing="1"><TextBlock Text="{Binding Label}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding PeerDetail}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/></StackPanel>
+              <StackPanel Spacing="1"><TextBlock Text="{Binding Label}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/></StackPanel>
             </Button>
             <Button Grid.Column="1" Command="{Binding Pause}" ToolTipService.ToolTip="{Binding PauseLabel}" AutomationProperties.Name="{Binding PauseLabel}" Width="28" Height="28" MinWidth="0" MinHeight="28" Padding="0"><FontIcon Glyph="{Binding PauseGlyph}" FontSize="12"/></Button>
             <Button Grid.Column="2" Flyout="{Binding Menu}" ToolTipService.ToolTip="More folder actions" AutomationProperties.Name="More folder actions" Width="28" Height="28" MinWidth="0" MinHeight="28" Padding="0"><FontIcon Glyph="&#xE712;" FontSize="12"/></Button>
@@ -124,7 +124,7 @@ public sealed partial class MainWindow
             string peerDetail=shared.Count==0?N(folder,"device_count")>1?"Shared devices unavailable":"Not shared with another device":
                 SyncRoute(mode,string.Join(", ",shared.Select(p=>p.Name+(p.State=="Connected"?"":" ("+p.State.ToLowerInvariant()+")"))));
             if(row.Label!=label||row.Data.ValueKind!=JsonValueKind.Object||S(row.Data,"path")!=S(folder,"path")||row.PeerDetail!=peerDetail)row.Menu=SyncFolderMenu(folder);
-            row.Update(folder,label,state+" · "+CountLabel(N(stats,"localFiles"),"file"),S(folder,"path")+"\n"+state+" · "+Bytes(N(stats,"localBytes"))+"\n"+(shared.Count==0?"":SyncModeLabel(mode)+"\n")+peerDetail,paused?"\uE768":"\uE769",(paused?"Resume ":"Pause ")+label,peerDetail);
+            row.Update(folder,label,state+" · "+peerDetail,S(folder,"path")+"\n"+state+" · "+CountLabel(N(stats,"localFiles"),"file")+" · "+Bytes(N(stats,"localBytes"))+"\n"+(shared.Count==0?"":SyncModeLabel(mode)+"\n")+peerDetail,paused?"\uE768":"\uE769",(paused?"Resume ":"Pause ")+label,peerDetail);
             var oldIndex=folderRows.IndexOf(row);if(oldIndex!=index)folderRows.Move(oldIndex,index);
         }
     }

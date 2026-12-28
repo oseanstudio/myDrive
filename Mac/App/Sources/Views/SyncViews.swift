@@ -27,10 +27,9 @@ struct SyncView: View {
                 Text(error).font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !app.attention.isEmpty {
-                ForEach(app.attention) { item in
-                    AttentionCard(item: item)
-                }
+            // Folders already show their own state. Keep only actionable requests here.
+            ForEach(app.attention.filter { $0.id.hasPrefix("incoming-") || $0.id == "snapshot" }) { item in
+                AttentionCard(item: item)
             }
             if let snapshot = app.snapshot {
                 if snapshot.folders.isEmpty {
@@ -138,30 +137,20 @@ struct SyncView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                if app.snapshot != nil {
+                    Button("Sync a folder", action: app.chooseSyncFolder)
+                        .controlSize(.small).disabled(app.busy != nil)
+                }
                 Menu {
-                    Button("Devices…") { app.dialog = .devices }
-                    Button("Sync a folder…") { app.dialog = .share }
+                    Button("Refresh", action: { app.applyFix(.retrySnapshot) })
+                    Button("Devices\u{2026}") { app.dialog = .devices }
                     Button("Open Syncthing") { app.openSyncthingWeb() }
-                    Button("Connection settings…") { app.dialog = .syncSettings }
+                    Button("Connection settings\u{2026}") { app.dialog = .syncSettings }
                 } label: {
-                    Image(systemName: "wrench.and.screwdriver")
-                        .font(.system(size: 12))
-                        .frame(width: 22, height: 22)
+                    Image(systemName: "ellipsis.circle").frame(width: 24, height: 24)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("Sync tools")
-                Button {
-                    app.applyFix(.retrySnapshot)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12))
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.plain)
-                .disabled(app.busy != nil)
-                .accessibilityLabel("Refresh sync status")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Sync tools").help("Sync tools")
             }
             HStack(spacing: 6) {
                 Text(app.statusDetail)
@@ -170,9 +159,6 @@ struct SyncView: View {
                     .lineLimit(1)
                     .help(app.statusDetail)
                 Spacer(minLength: 0)
-                Button("Sync new folder…") { app.dialog = .share }
-                    .controlSize(.small)
-                    .disabled(app.busy != nil)
             }
         }
     }
@@ -270,7 +256,8 @@ struct FolderRow: View {
         HStack(spacing: 6) {
             Button {
                 if !folder.paused {
-                    if folder.hasError { app.openErrors(folder) }
+                    if folder.canRelocate { app.openSyncAttention() }
+                    else if folder.hasError { app.openErrors(folder) }
                     else { app.openFolderFiles(folder) }
                 }
             } label: {
@@ -281,16 +268,13 @@ struct FolderRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help("\(folder.path)\n\(captionText)")
-                    Text(captionText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(captionColor)
-                        .lineLimit(1)
-                    Text(app.snapshot?.peerCaption(for: folder) ?? "Shared devices unavailable")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(peerHelp)
+                    HStack(spacing: 5) {
+                        Text(captionText).foregroundStyle(captionColor).layoutPriority(1)
+                        if let snapshot = app.snapshot {
+                            Text(snapshot.peerCaption(for: folder))
+                                .foregroundStyle(.secondary).truncationMode(.middle)
+                        }
+                    }.font(.system(size: 11)).lineLimit(1).help(peerHelp)
                 }
                 .frame(minHeight: PopupMetrics.rowHeight - 10, alignment: .leading)
             }
@@ -307,27 +291,20 @@ struct FolderRow: View {
             .disabled(app.busy != nil)
             .accessibilityLabel("\(folder.paused ? "Resume" : "Pause") \(folder.displayName)")
             Menu {
-                if let snapshot = app.snapshot {
-                    let peers = snapshot.peers(for: folder)
-                    if !peers.isEmpty {
-                        Section(FolderFlow.modeLabel(folder.type)) {
-                            ForEach(peers) { peer in
-                                Text(FolderFlow.route(folder.type, peers: peer.name) + " · " + peer.state)
-                            }
-                        }
-                    }
-                }
+                Button("Open in Finder") { app.openLocalFolder(folder.path) }
                 Button("Choose files") { app.openFolderFiles(folder) }
-                Button("Manage sharing…") { app.reviewSyncShare(path: folder.path, expectedFolderID: folder.id) }
-                Button("Open local folder") { app.openLocalFolder(folder.path) }
-                Button("Device progress") { app.openDeviceProgress(folder) }
-                Button("Pause until…") { app.chooseSyncPause(folder) }
-                Button("Pending files") { app.openPending(folder) }
-                Button("Saved versions") { app.openVersions(folder) }
-                Divider()
-                Button("Rescan") { app.rescanFolder(folder.id) }
-                Button("Show errors") { app.openErrors(folder) }
-                Button("Protect version history") { app.protectHistory(folder) }
+                Button("Manage sharing\u{2026}") { app.reviewSyncShare(path: folder.path, expectedFolderID: folder.id) }
+                Button("Pause until\u{2026}") { app.chooseSyncPause(folder) }
+                Menu("Sync details") {
+                    Button("Device progress") { app.openDeviceProgress(folder) }
+                    Button("Pending files") { app.openPending(folder) }
+                    Button("Show errors") { app.openErrors(folder) }
+                    Button("Rescan") { app.rescanFolder(folder.id) }
+                }
+                Menu("Version history") {
+                    Button("Saved versions") { app.openVersions(folder) }
+                    Button("Protect version history") { app.protectHistory(folder) }
+                }
                 Divider()
                 Button("Stop syncing folder…") { app.stopFolder(folder) }
             } label: {

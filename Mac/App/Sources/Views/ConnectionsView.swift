@@ -9,6 +9,9 @@ struct ConnectionsView: View {
             StorageFilesView(state: state)
         } else {
             LazyVStack(spacing: 6) {
+                ForEach(app.attention.filter { $0.id.hasPrefix("mount-") }) { item in
+                    AttentionCard(item: item)
+                }
                 HStack {
                     sectionHeader("Network drives")
                     if !app.smbTailDevices.isEmpty {

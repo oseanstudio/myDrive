@@ -217,11 +217,19 @@ public sealed partial class MainWindow
             recipientLookup = null;
             if (owner.Length > 0) _ = UpdateRecentRecipients("list", owner);
         }
+        if (IrohMode && (blipSnapshot?.Devices.Count ?? 0) <= 5 && recipientQuery.Length == 0)
+        {
+            recipientInput = null;
+            recipientRows = new StackPanel { Spacing = 3 };
+            page.Children.Add(recipientRows);
+            RenderRecipientRows();
+            return;
+        }
         bool focus = recipientInput?.FocusState is FocusState.Keyboard or FocusState.Pointer;
-        var search = new TextBox { PlaceholderText = "Find people & devices", Text = recipientQuery, MaxLength = 254,
+        var search = new TextBox { PlaceholderText = IrohMode ? "Find paired devices" : "Find people & devices", Text = recipientQuery, MaxLength = 254,
             IsEnabled = owner.Length > 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         recipientInput = search;
-        AutomationProperties.SetName(search, "Find people & devices");
+        AutomationProperties.SetName(search, search.PlaceholderText);
         search.TextChanged += (_, _) => SetRecipientQuery(search.Text);
         search.KeyDown += (_, e) =>
         {
@@ -241,7 +249,7 @@ public sealed partial class MainWindow
         input.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         input.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         input.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        input.Children.Add(QuickIcon("\uE8B7", "Received files", OpenBlipDownloads));
+        if (!IrohMode) input.Children.Add(QuickIcon("\uE8B7", "Received files", OpenBlipDownloads));
         Grid.SetColumn(search, 1);
         input.Children.Add(search);
         Grid.SetColumn(find, 2);
@@ -391,7 +399,7 @@ public sealed partial class MainWindow
             }
         }
 
-        if (myDevices.Count > 0) rows.Children.Add(QuickText(IrohMode ? "Paired devices" : "My devices", 12, true));
+        if (!IrohMode && myDevices.Count > 0) rows.Children.Add(QuickText("My devices", 12, true));
         foreach (var device in myDevices)
         {
             var recent = recentRecipients.Find(r => r.peer.Equals(device.Peer, StringComparison.OrdinalIgnoreCase));

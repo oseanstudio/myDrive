@@ -49,7 +49,6 @@ public sealed partial class MainWindow
         var add=QuickIcon("\uE710","Add folder or connection",()=>{});var addMenu=new MenuFlyout();
         MenuAction(addMenu,"Sync a folder…",()=>_=ShowQuickShare());
         MenuAction(addMenu,"Send files…",()=>{NavigateQuick(SelectedSession.Tab);if(blipSnapshot?.Status.Authenticated==true)_=ShowBlipSend();});
-        MenuAction(addMenu,"Paste and send…",()=>_=PasteAndSendBlip());
         MenuAction(addMenu,"Nearby AirDrop…",()=>_=ShowNearbyAirDrop());
         addMenu.Items.Add(new MenuFlyoutSeparator());
         MenuAction(addMenu,"Hide to tray",DismissQuickPopup);
@@ -179,25 +178,43 @@ public sealed partial class MainWindow
     private MenuFlyout SyncFolderMenu(JsonElement folder)
     {
         var menu=new MenuFlyout();var id=S(folder,"id");var label=S(folder,"label",id);
-        string mode=S(folder,"type");
-        var sharing=new MenuFlyoutSubItem{Text=SyncModeLabel(mode)};
-        foreach(var peer in FolderPeers(folder)){var entry=new MenuFlyoutItem{Text=SyncRoute(mode,peer.Name)+" · "+peer.State,IsEnabled=false};ToolTipService.SetToolTip(entry,peer.Id);sharing.Items.Add(entry);}
-        if(sharing.Items.Count>0){menu.Items.Add(sharing);menu.Items.Add(new MenuFlyoutSeparator());}
+        MenuAction(menu,"Open in Explorer",()=>OpenPath(S(folder,"path")));
         MenuAction(menu,"Choose files",()=>_=OpenSyncFolder(id,label,""));
-        MenuAction(menu,"Manage sharing…",()=>_=ReviewSyncShare(S(folder,"path"),id));
-        MenuAction(menu,"Open local folder",()=>OpenPath(S(folder,"path")));
-        MenuAction(menu,"Device progress",()=>_=ShowSyncInfo(id,"device_progress","Device progress"));
-        MenuAction(menu,"Pause until…",()=>_=ChooseSyncPause(folder));
-        MenuAction(menu,"Pending files",()=>_=ShowSyncInfo(id,"need","Pending files"));
-        MenuAction(menu,"Saved versions",()=>_=ShowSyncVersions(id,label));
-        menu.Items.Add(new MenuFlyoutSeparator());
-        MenuAction(menu,"Rescan",()=>_=SyncAction("scan",new{folder_id=id},"Rescan "+label));
-        MenuAction(menu,"Show errors",()=>_=ShowSyncInfo(id,"errors","Folder errors"));
-        MenuAction(menu,"Protect version history",()=>_=SyncAction("protect",new{folder_id=id},"Protect history for "+label));
+        MenuAction(menu,"Manage sharing\u2026",()=>_=ReviewSyncShare(S(folder,"path"),id));
+        MenuAction(menu,"Pause until\u2026",()=>_=ChooseSyncPause(folder));
+        void Group(string title, params (string Text, Action Run)[] actions)
+        {
+            var group = new MenuFlyoutSubItem { Text = title };
+            foreach (var action in actions)
+            {
+                var item = new MenuFlyoutItem { Text = action.Text };
+                item.Click += (_, _) => action.Run();
+                group.Items.Add(item);
+            }
+            menu.Items.Add(group);
+        }
+        Group("Sync details",
+            ("Device progress",()=>_=ShowSyncInfo(id,"device_progress","Device progress")),
+            ("Pending files",()=>_=ShowSyncInfo(id,"need","Pending files")),
+            ("Show errors",()=>_=ShowSyncInfo(id,"errors","Folder errors")),
+            ("Rescan",()=>_=SyncAction("scan",new{folder_id=id},"Rescan "+label)));
+        Group("Version history",
+            ("Saved versions",()=>_=ShowSyncVersions(id,label)),
+            ("Protect version history",()=>_=SyncAction("protect",new{folder_id=id},"Protect history for "+label)));
         menu.Items.Add(new MenuFlyoutSeparator());
         MenuAction(menu,"Stop syncing folder…",()=>_=StopSyncFolder(id,label,S(folder,"path")));
         return menu;
     }
+    private MenuFlyout SyncTools()
+    {
+        var tools = new MenuFlyout();
+        MenuAction(tools, "Refresh", () => _ = RefreshSyncthing());
+        MenuAction(tools, "Devices\u2026", () => _ = ShowQuickDevices());
+        MenuAction(tools, "Open Syncthing", OpenSyncthing);
+        MenuAction(tools, "Connection settings\u2026", () => _ = EditSyncthingConnection());
+        return tools;
+    }
+
     private void RenderQuickSync()
     {
         if(syncSnapshot==null)
@@ -218,13 +235,18 @@ public sealed partial class MainWindow
         info.Children.Add(titleRow);
         info.Children.Add(CreateSyncOfferButton());
         syncDetailText=QuickText(detail,11);info.Children.Add(syncDetailText);ToolTipService.SetToolTip(info,syncFailure.Length>0?syncFailure:detail);summary.Children.Add(info);
-        var refresh=QuickIcon("\uE72C","Refresh sync status",()=>_=RefreshSyncthing());Grid.SetColumn(refresh,1);summary.Children.Add(refresh);
-        var more=QuickIcon("\uE712","Sync tools",()=>{});var tools=new MenuFlyout();MenuAction(tools,"Devices…",()=>_=ShowQuickDevices());MenuAction(tools,"Sync a folder…",()=>_=ShowQuickShare());MenuAction(tools,"Open Syncthing",OpenSyncthing);MenuAction(tools,"Connection settings…",()=>_=EditSyncthingConnection());more.Flyout=tools;Grid.SetColumn(more,2);summary.Children.Add(more);
+        var add = QuickButton("Sync a folder", () => _ = ShowQuickShare());
+        Grid.SetColumn(add, 1);
+        summary.Children.Add(add);
+        var more = QuickIcon("\uE712", "Sync tools", () => {});
+        more.Flyout = SyncTools();
+        Grid.SetColumn(more, 2);
+        summary.Children.Add(more);
         UpdateFolderRows();
         if(folderRows.Count==0)
         {
             page.Children.Add(summary);
-            page.Children.Add(QuickButton("Sync your first folder…",()=>_=ShowQuickShare(),true));
+            page.Children.Add(QuickText("No synced folders yet."));
             return;
         }
         // The list owns scrolling and uses the rest of the popup below its summary.
@@ -239,7 +261,7 @@ public sealed partial class MainWindow
     {
         var peers=QuickPeers();var folders=syncSnapshot is {} snapshot?Items(snapshot,"folders").ToList():new List<JsonElement>();var active=folders.Where(f=>!B(f,"paused")).ToList();
         var errors=active.Count(HasFolderError);var need=active.Sum(f=>N(FolderStats(f),"needFiles"));var paused=folders.Count-active.Count;
-        var title=syncFailure.Length>0?"Status unavailable":errors>0?FolderAttentionTitle(errors):folders.Count>0&&active.Count==0?"Sync paused":need>0?CountLabel(need,"file")+" pending":peers.All(p=>!p.Connected)?"Working offline":active.Any(f=>S(FolderStats(f),"state").Contains("scan"))?"Checking changes…":active.Any(f=>S(FolderStats(f),"state")=="syncing")?"Syncing changes…":"Local files up to date";
+        var title=syncFailure.Length>0?"Status unavailable":folders.Count==0?"Syncthing":errors>0?(errors==1?"1 needs attention":$"{errors} need attention"):folders.Count>0&&active.Count==0?"Sync paused":need>0?CountLabel(need,"file")+" pending":peers.All(p=>!p.Connected)?"Working offline":active.Any(f=>S(FolderStats(f),"state").Contains("scan"))?"Checking changes…":active.Any(f=>S(FolderStats(f),"state")=="syncing")?"Syncing changes…":"Local files up to date";
         var detail=CountLabel(folders.Count,"folder")+" · "+CountLabel(peers.Count(p=>p.Connected),"device")+" online"+(paused>0?$" · {paused} paused":"");
         if (syncSnapshot is { } status && S(status, "scheduled_pause_error").Length > 0)
             detail += " · Check scheduled pauses";
@@ -283,21 +305,57 @@ public sealed partial class MainWindow
             await ShowQuickShare(selected);
         }catch(Exception e){Error(e);}
     }
-    private async Task ShowQuickShare(string? selectedFolder=null)
+    private async Task ShowQuickShare(string? selectedFolder = null)
     {
-        if(busy||modalDepth>0)return;modalDepth++;SizeQuickMenu();
+        if (busy || modalDepth > 0 || reviewingSyncShare) return;
         try
         {
-            if(syncSnapshot==null)await RefreshSyncthing();var peers=QuickPeers();
-            var form=new StackPanel{Spacing=10,MinWidth=compact?0:280,MaxWidth=compact?260:double.PositiveInfinity};var path=new TextBox{Header="Folder",Text=selectedFolder??syncSharePath};form.Children.Add(path);
-            var choose=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6};choose.Children.Add(QuickButton("Choose…",async()=>{var picker=new FolderPicker();InitializeWithWindow.Initialize(picker,hwnd);picker.FileTypeFilter.Add("*");var selected=await Modal(async()=>await picker.PickSingleFolderAsync());if(selected!=null)path.Text=selected.Path;}));choose.Children.Add(QuickButton("This project",()=>path.Text=SyncthingService.ProjectFolder()));form.Children.Add(choose);
-            var device=new ComboBox{Header="Device",ItemsSource=peers,HorizontalAlignment=HorizontalAlignment.Stretch};device.SelectedItem=peers.FirstOrDefault(p=>p.Id==syncShareDevice)??peers.FirstOrDefault(p=>p.Connected)??peers.FirstOrDefault();form.Children.Add(device);
-            var skip=new CheckBox{Content="Skip build, SDK and cache folders",IsChecked=true};form.Children.Add(skip);form.Children.Add(Text("Subfolders can sync with different devices from their parent. New shares may need acceptance on the other device.",12));
-            var dialog=new ContentDialog{XamlRoot=root.XamlRoot,Title="Sync a folder",Content=new ScrollViewer{Content=form,MaxHeight=310},PrimaryButtonText="Start syncing",IsPrimaryButtonEnabled=peers.Count>0,CloseButtonText="Cancel"};
-            if(await ShowDialog(dialog)==ContentDialogResult.Primary&&device.SelectedItem is Peer peer){syncSharePath=path.Text;syncShareDevice=peer.Id;await ShareFolder(path.Text,peer.Id,skip.IsChecked==true);}
+            if (!diagnosticMode)
+            {
+                if (selectedFolder == null)
+                {
+                    var picker = new FolderPicker();
+                    InitializeWithWindow.Initialize(picker, hwnd);
+                    picker.FileTypeFilter.Add("*");
+                    var selected = await Modal(async () => await picker.PickSingleFolderAsync());
+                    if (selected == null) return;
+                    selectedFolder = selected.Path;
+                }
+                NavigateQuick("sync");
+                if (await ReviewSyncShare(selectedFolder) || !AppWindow.IsVisible || currentView != "sync") return;
+            }
+            else selectedFolder ??= "Sample folder";
+            if (syncSnapshot == null) await RefreshSyncthing();
+            var peers = QuickPeers(includePaused: false);
+            var form = new StackPanel { Spacing = 10, MaxWidth = compact ? 260 : double.PositiveInfinity };
+            var folder = QuickText(DropItemName(selectedFolder), 14, true);
+            ToolTipService.SetToolTip(folder, selectedFolder);
+            form.Children.Add(folder);
+            var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Sync a folder",
+                Content = new ScrollViewer { Content = form, MaxHeight = compact ? 210 : 310 }, CloseButtonText = "Cancel" };
+            if (peers.Count == 0)
+            {
+                form.Children.Add(Text("Add or resume a device in Syncthing to share this folder.", 12));
+                dialog.PrimaryButtonText = "Open Syncthing";
+                if (await ShowDialog(dialog) == ContentDialogResult.Primary) OpenSyncthing();
+                return;
+            }
+            var device = new ComboBox { Header = "Sync with", ItemsSource = peers, PlaceholderText = "Choose a device",
+                HorizontalAlignment = HorizontalAlignment.Stretch };
+            dialog.PrimaryButtonText = "Sync folder";
+            dialog.IsPrimaryButtonEnabled = false;
+            device.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = device.SelectedItem is Peer;
+            if (peers.Count == 1) device.SelectedIndex = 0;
+            form.Children.Add(device);
+            form.Children.Add(Text("Accept the folder on the other device to start two-way sync.", 12));
+            var skip = new CheckBox { Content = "Skip build and cache folders", IsChecked = true };
+            form.Children.Add(new Expander { Header = "Options", Content = skip, HorizontalAlignment = HorizontalAlignment.Stretch });
+            if (await ShowDialog(dialog) == ContentDialogResult.Primary && device.SelectedItem is Peer peer)
+                await ShareFolder(selectedFolder, peer.Id, skip.IsChecked == true);
         }
-        catch(Exception e){Error(e);}finally{modalDepth--;if(currentView=="sync")Render();else SizeQuickMenu();}
+        catch (Exception e) { Error(e); }
     }
+
     private void RenderQuickSyncFiles()
     {
         var toolbar=new Grid{ColumnSpacing=4};toolbar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});toolbar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});toolbar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});toolbar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});

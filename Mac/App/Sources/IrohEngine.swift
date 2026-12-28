@@ -67,9 +67,14 @@ struct IrohDevicesView: View {
                 Button("Pair") { apply("pair", ["id": code, "name": name]) }
                     .disabled(name.isEmpty || code.isEmpty)
             }
-            Toggle("Store offline transfers for paired devices", isOn: Binding(
-                get: { receiver.irohHost }, set: { apply("host", ["enabled": $0]) }))
-            Text("Trusted relays can read stored files. Pair all three devices and trust the same relay at both ends. Relays are tried in the order enabled.").font(.caption)
+            DisclosureGroup("Relay settings") {
+                Toggle("Store offline transfers for paired devices", isOn: Binding(
+                    get: { receiver.irohHost }, set: { apply("host", ["enabled": $0]) }))
+                Text("Pair all three devices and trust the same relay at both ends. Relays are tried in the order enabled.").font(.caption)
+            }
+            if !receiver.recipients.isEmpty {
+                Text("Trusted relays can read stored files.").font(.caption)
+            }
             ForEach(receiver.recipients) { peer in
                 let id = peer.peer.filter { $0 != "-" && $0 != ":" }
                 let rank = receiver.irohRelays.firstIndex(of: peer.peer)
@@ -103,6 +108,8 @@ struct IrohDevicesView: View {
 
 struct IrohUsernamesView: View {
     @ObservedObject var receiver: BlipReceiver
+    let managing: Bool
+    @State private var expanded = false
     @State private var handle = ""
     @State private var label = Host.current().localizedName ?? "Mac"
     @State private var results: [BlipPeer] = []
@@ -118,9 +125,9 @@ struct IrohUsernamesView: View {
             }
             if !status.isEmpty { Text(status).font(.caption).fixedSize(horizontal: false, vertical: true) }
             ForEach(results) { device in
-                Button("Pair \(device.name) ? \(device.peer.suffix(6))") { change("pair", id: device.peer, name: device.name) }
+                Button("Pair \(device.name) \u{00B7} \(device.peer.suffix(6))") { change("pair", id: device.peer, name: device.name) }
             }
-            DisclosureGroup("Publish or manage your username") {
+            DisclosureGroup("Publish or manage your username", isExpanded: $expanded) {
                 Text("People who know your username can see published device names.").font(.caption)
                 TextField("Device name", text: $label)
                 HStack {
@@ -141,13 +148,16 @@ struct IrohUsernamesView: View {
                 }
             }
         }.controlSize(.small).disabled(busy)
-            .onAppear { if !receiver.irohUsername.isEmpty { handle = "@" + receiver.irohUsername } }
+            .onAppear {
+                expanded = managing
+                if managing && !receiver.irohUsername.isEmpty { handle = "@" + receiver.irohUsername }
+            }
     }
 
     private func change(_ action: String, id: String = "", name: String = "") {
         guard !busy else { return }
         busy = true
-        status = "Contacting the username directory?"
+        status = "Contacting the username directory..."
         if action == "lookup" { results = [] }
         let query = handle
         let owner = receiver.recipientOwner

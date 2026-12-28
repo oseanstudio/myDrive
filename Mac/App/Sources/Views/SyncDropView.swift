@@ -106,6 +106,18 @@ struct SyncDropView: View {
 }
 
 @MainActor extension AppState {
+    func chooseSyncFolder() {
+        guard busy == nil, dialog == nil else { return }
+        let picker = NSOpenPanel()
+        picker.title = "Choose a folder to sync"
+        picker.prompt = "Choose folder"
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        guard picker.runMyDrivePicker() == .OK, let path = picker.url?.path else { return }
+        view = .sync
+        reviewSyncShare(path: path)
+    }
+
     func prepareSyncDrop(_ paths: [URL]) {
         guard busy == nil, dialog == nil else { return }
         guard let selection = FileDropInput.localFiles(paths) else {
@@ -114,14 +126,14 @@ struct SyncDropView: View {
         }
         view = .sync
         if selection.count == 1, (try? selection[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            reviewSyncShare(path: selection[0].path, selection: selection)
+            reviewSyncShare(path: selection[0].path)
         } else {
             syncDropPaths = selection
             if snapshot == nil { Task { await refreshSnapshot() } }
         }
     }
 
-    func reviewSyncShare(path: String, expectedFolderID: String? = nil, selection: [URL] = []) {
+    func reviewSyncShare(path: String, expectedFolderID: String? = nil) {
         guard busy == nil, dialog == nil else { return }
         syncDropPaths = []
         perform("Check synced devices", connection: path) {
@@ -131,9 +143,11 @@ struct SyncDropView: View {
             guard self.view == .sync, self.dialog == nil else { return }
             if let raw = response as? JSON, let folder = ExistingSyncShare(raw) {
                 self.dialog = .shareExisting(folder)
-            } else if !selection.isEmpty, expectedFolderID == nil {
-                self.syncDropPaths = selection
+            } else if expectedFolderID == nil {
                 if self.snapshot == nil { await self.refreshSnapshot() }
+                guard self.view == .sync, self.dialog == nil else { return }
+                self.shareFolderPath = path
+                self.dialog = .share
             }
         }
     }

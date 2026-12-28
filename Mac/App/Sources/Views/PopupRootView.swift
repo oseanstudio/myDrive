@@ -175,9 +175,8 @@ struct PopupRootView: View {
                 Image(systemName: "clipboard").font(.system(size: 13)).frame(width: 24, height: 24)
             }.buttonStyle(.plain).help("Paste and send").accessibilityLabel("Paste clipboard and send")
             Menu {
-                Button("Sync a folder…") { app.dialog = .share }
+                Button("Sync a folder…") { app.chooseSyncFolder() }
                 Button("Send files…") { app.view = app.transferTab; app.selectedReceiver.chooseFilesToSend() }
-                Button("Paste and send…") { app.view = app.transferTab; app.selectedReceiver.pasteAndSend() }
                 Divider()
                 Button("Send via AirDrop…", action: app.chooseAirDropFiles)
                 Button("Paste via AirDrop", action: app.pasteViaAirDrop)

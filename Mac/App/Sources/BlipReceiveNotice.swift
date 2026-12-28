@@ -74,6 +74,9 @@ private final class BlipNoticePanel: NSPanel {
             },
             onActionError: { [weak receiver] in receiver?.problem = $0 }
         )
+        .onChange(of: receiver.transfers.contains { $0.id == id && !$0.revokedInvitation && $0.dismissed != true }) { [weak self] _, present in
+            if !present && self?.id == id { self?.dismiss(showNext: true) }
+        }
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
@@ -197,11 +200,9 @@ struct BlipReceiveNoticeView: View {
                         if !showingDetails { Button(receiver.iroh ? "Show in Iroh" : "Show in Blip", action: openTransfers) }
                     }.controlSize(.small)
                 }
-            } else {
-                Button(receiver.iroh ? "Iroh" : "Blip", action: openTransfers)
             }
         }
-        .padding(receiver.transfers.contains(where: { $0.id == id && $0.confirmed }) ? 4 : 10)
+        .padding(receiver.transfers.first(where: { $0.id == id }).map { $0.confirmed ? 4 : 10 } ?? 0)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

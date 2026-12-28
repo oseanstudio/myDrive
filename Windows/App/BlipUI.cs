@@ -260,15 +260,31 @@ public sealed partial class MainWindow
         if (!compact) Heading(IrohMode ? "Iroh" : SendViewName, "");
         if (IrohMode)
         {
-            var modes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            modes.Children.Add(QuickButton("Iroh devices", () => _ = ManageIroh(), true));
-            modes.Children.Add(QuickButton("Usernames", () => _ = ManageIrohUsername()));
-            page.Children.Add(modes);
+            var toolbar = new Grid { ColumnSpacing = 6 };
+            toolbar.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            toolbar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            toolbar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var downloads = QuickIcon("\uE8B7", "Received files", OpenBlipDownloads);
+            downloads.HorizontalAlignment = HorizontalAlignment.Left;
+            toolbar.Children.Add(downloads);
+            var add = QuickButton("Add device", () => _ = ManageIrohUsername());
+            add.IsEnabled = blipSnapshot?.Status.Authenticated == true;
+            Grid.SetColumn(add, 1);
+            toolbar.Children.Add(add);
+            var more = QuickIcon("\uE712", "Device options", () => {});
+            more.IsEnabled = add.IsEnabled;
+            var options = new MenuFlyout();
+            MenuAction(options, "Devices and relays", () => _ = ManageIroh());
+            MenuAction(options, "Manage username", () => _ = ManageIrohUsername(managing: true));
+            more.Flyout = options;
+            Grid.SetColumn(more, 2);
+            toolbar.Children.Add(more);
+            page.Children.Add(toolbar);
             if (iroh.Holding > 0) page.Children.Add(QuickText($"Holding for delivery: {iroh.Holding}", 12));
             if (iroh.RecoveryCount > 0) page.Children.Add(QuickText("Some Iroh records could not be read. Restore them from backup and restart myDrive.", 12));
             if (blipFailure.Length > 0) page.Children.Add(QuickText(blipFailure, 12));
             else if (blipSnapshot == null) page.Children.Add(QuickText("Starting Iroh...", 12));
-            else if (blipSnapshot.Devices.Count == 0) page.Children.Add(QuickText("Open Iroh devices to pair another computer.", 12));
+            else if (blipSnapshot.Devices.Count == 0) page.Children.Add(QuickText("Add a device to send files and links.", 12));
             RenderBlipRecipients();
             AddLiveBlipTransfers("Incoming");
             return;

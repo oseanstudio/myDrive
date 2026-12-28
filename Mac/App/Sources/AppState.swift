@@ -168,7 +168,22 @@ final class AppState: ObservableObject {
     var onSyncFolderOffersChanged: (([SyncthingFolderOffer]) -> Void)?
     @Published var incomingFixRequests: [IncomingFixRequest] = []
     @Published var popoverVisible = false
-    @Published var incomingBlipID: String?
+    private var noticeObservation: AnyCancellable?
+    @Published var incomingBlipID: String? {
+        didSet {
+            noticeObservation = nil
+            guard let id = incomingBlipID else { incomingBlipDetails = false; return }
+            // A reconnect or a dismissed transfer can remove the row without a separate close event.
+            noticeObservation = receiver(for: id).$transfers
+                .map { rows in rows.contains { $0.id == id && !$0.revokedInvitation && $0.dismissed != true } }
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] present in
+                    guard !present, self?.incomingBlipID == id else { return }
+                    self?.incomingBlipID = nil
+                }
+        }
+    }
     @Published var incomingBlipDetails = false
     @Published var settingsPref = PrefStore.shared.preferences
     private var announcedResponses = Set<String>()
@@ -284,9 +299,9 @@ final class AppState: ObservableObject {
         guard let snapshot else { return "Checking changes…" }
         let count = foldersNeedingAttention.count
         if count > 0 {
-            return count == 1 ? "1 folder needs attention" : "\(count) folders need attention"
+            return count == 1 ? "1 needs attention" : "\(count) need attention"
         }
-        if snapshot.folders.contains(where: \.paused) && !snapshot.folders.contains(where: { !$0.paused && $0.status.state == "syncing" }) {
+        if !snapshot.folders.isEmpty && snapshot.folders.allSatisfy(\.paused) {
             return "Sync paused"
         }
         let pending = snapshot.folders.reduce(0) { $0 + ($1.paused ? 0 : $1.status.needFiles) }
@@ -307,7 +322,7 @@ final class AppState: ObservableObject {
     var statusDetail: String {
         guard let snapshot else { return "" }
         let remoteOnline = snapshot.devices.filter { !$0.isLocal && $0.connected }.count
-        var detail = "\(snapshot.folders.count) folders · \(remoteOnline) \(remoteOnline == 1 ? "device" : "devices") online"
+        var detail = "\(snapshot.folders.count) \(snapshot.folders.count == 1 ? "folder" : "folders") · \(remoteOnline) \(remoteOnline == 1 ? "device" : "devices") online"
         let paused = snapshot.folders.filter(\.paused).count
         if paused > 0 { detail += " · \(paused) paused" }
         return detail

@@ -5,7 +5,7 @@ Use myDrive on both ends. Each installation creates its own public device ID on 
 ## Pair and send
 
 1. On a computer, myDrive opens on **Iroh**, the first tab to the left of **Blip**. On a phone, open **Devices** and select **Send and receive with Iroh**.
-2. Open **Iroh devices** or **Pair a device**. Exchange IDs over a channel you trust. Verify the full IDs, add a local name for the other device, and save on both devices.
+2. On desktop, open **Add device** to find a username or pair by ID. On phones, choose **Pair a device**. For manual pairing, open **Devices and relays** from the desktop options menu. Exchange IDs over a channel you trust. Verify the full IDs, add a local name for the other device, and save on both devices.
 3. Choose the actual destination. Send files, a folder on desktop, or a pasted link or text. A disconnected destination stays in the queue. Keep myDrive active on the phone until the transfer completes or shows **Stored on relay**.
 4. Select **Receive** on the destination. Desktop sender permissions let you enable automatic receipt, clipboard copy, or automatic opening of web links for individual devices. Phones can automatically receive and open approved web links while the Iroh view is active. Unapproved file transfers need a manual decision.
 
@@ -16,7 +16,7 @@ Switching tabs leaves both desktop receivers running. Existing transfers and con
 
 ## Usernames
 
-Open **Usernames** in the Iroh desktop tab, or **Iroh usernames** on a phone. Under **Publish or manage your username**, enter a username and the name to show for this device, then publish. A username starts with a letter, uses 3?24 letters, digits or underscores, and ignores capitalization.
+Open **Manage username** from the Iroh desktop options menu, or **Iroh usernames** on a phone. Under **Publish or manage your username**, enter a username and the name to show for this device, then publish. A username starts with a letter, uses 3?24 letters, digits or underscores, and ignores capitalization.
 
 To pair, enter the person's exact username, choose **Find**, then pick a device you recognize. Ask the other person to pair your device too. Previously paired devices keep their original IDs if the directory entry changes. Username lookup grants no automatic receive, clipboard or relay permissions.
 

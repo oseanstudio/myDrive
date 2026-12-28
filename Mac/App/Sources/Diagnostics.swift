@@ -99,8 +99,11 @@ enum Diagnostics {
                 render(PopupRootView().environmentObject(state), height: PopupMetrics.maxHeight,
                        to: directory.appendingPathComponent("blip-inline-failure.png"))
                 captures.append("blip-inline-failure.png")
-                state.incomingBlipID = nil
                 receiver.transfers.removeFirst()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                guard state.incomingBlipID == nil else {
+                    throw BlipReceiverError.message("A missing transfer left an inline notice on screen.")
+                }
                 for scheme in [ColorScheme.light,.dark] {
                     let file="blip-\(scheme == .light ? "light":"dark").png"
                     render(PopupRootView().environmentObject(state).environment(\.colorScheme,scheme),height:PopupMetrics.maxHeight,to:directory.appendingPathComponent(file),scheme:scheme);captures.append(file)

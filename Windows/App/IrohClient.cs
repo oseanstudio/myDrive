@@ -120,7 +120,7 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private async Task ManageIrohUsername()
+    private async Task ManageIrohUsername(bool managing = false)
     {
         if (!IrohMode || blipSnapshot?.Status.Authenticated != true) return;
         var owner = BlipOwner;
@@ -139,10 +139,10 @@ public sealed partial class MainWindow
         var publishing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         var dialog = new ContentDialog
         {
-            XamlRoot = root.XamlRoot, Title = "Iroh usernames", CloseButtonText = "Done",
+            XamlRoot = root.XamlRoot, Title = managing ? "Manage username" : "Add device", CloseButtonText = "Done",
             Content = new ScrollViewer { Content = panel, MaxHeight = compact ? 235 : 425 }
         };
-        handle.Text = iroh.Username.Length == 0 ? "" : "@" + iroh.Username;
+        handle.Text = !managing || iroh.Username.Length == 0 ? "" : "@" + iroh.Username;
         label.Text = Environment.MachineName;
 
         bool working = false;
@@ -222,8 +222,11 @@ public sealed partial class MainWindow
         settings.Children.Add(publishing);
         settings.Children.Add(paired);
         settings.Children.Add(grants);
-        panel.Children.Add(new Expander { Header = "Publish or manage your username", Content = settings });
+        panel.Children.Add(new Expander { Header = "Publish or manage your username", Content = settings, IsExpanded = managing });
+        bool byId = false;
+        if (!managing) panel.Children.Add(QuickButton("Pair by ID instead", () => { byId = true; dialog.Hide(); }));
         await ShowDialog(dialog);
+        if (byId && IrohMode && owner == BlipOwner) { await ManageIroh(); return; }
         await RefreshBlip();
         Render();
     }
