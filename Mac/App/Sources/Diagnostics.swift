@@ -99,8 +99,10 @@ enum Diagnostics {
                 render(PopupRootView().environmentObject(state), height: PopupMetrics.maxHeight,
                        to: directory.appendingPathComponent("blip-inline-failure.png"))
                 captures.append("blip-inline-failure.png")
+                guard state.incomingBlipID == failedReceive.id else {
+                    throw BlipReceiverError.message("A valid receive notice disappeared.")
+                }
                 receiver.transfers.removeFirst()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
                 guard state.incomingBlipID == nil else {
                     throw BlipReceiverError.message("A missing transfer left an inline notice on screen.")
                 }

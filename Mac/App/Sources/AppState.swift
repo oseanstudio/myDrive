@@ -173,13 +173,21 @@ final class AppState: ObservableObject {
         didSet {
             noticeObservation = nil
             guard let id = incomingBlipID else { incomingBlipDetails = false; return }
-            // A reconnect or a dismissed transfer can remove the row without a separate close event.
-            noticeObservation = receiver(for: id).$transfers
-                .map { rows in rows.contains { $0.id == id && !$0.revokedInvitation && $0.dismissed != true } }
-                .removeDuplicates()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] present in
-                    guard !present, self?.incomingBlipID == id else { return }
+            let receiver = receiver(for: id)
+            func containsNotice(_ rows: [BlipTransfer]) -> Bool {
+                rows.contains { $0.id == id && !$0.revokedInvitation && $0.dismissed != true }
+            }
+            guard containsNotice(receiver.transfers) else {
+                incomingBlipID = nil
+                incomingBlipDetails = false
+                return
+            }
+            // Both publishers run on the main actor. Clear the inline notice with the transfer change.
+            noticeObservation = receiver.$transfers
+                .dropFirst()
+                .filter { !containsNotice($0) }
+                .sink { [weak self] _ in
+                    guard self?.incomingBlipID == id else { return }
                     self?.incomingBlipID = nil
                 }
         }
