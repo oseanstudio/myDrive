@@ -133,7 +133,7 @@ struct BlipView: View {
                 if !mine.isEmpty {
                     if !receiver.iroh { Text("My devices").font(.caption).fontWeight(.semibold) }
                     ForEach(mine) { device in
-                        recipientRow(deviceTitle(device, among: mine), peer: device, deviceShortcut: true)
+                        recipientRow(receiver.deviceName(device), peer: device, deviceShortcut: true)
                     }
                 }
                 if !contacts.isEmpty {
@@ -186,24 +186,15 @@ struct BlipView: View {
         }
     }
 
-    private func deviceTitle(_ device: BlipPeer, among devices: [BlipPeer]) -> String {
-        let name = receiver.deviceName(device)
-        if ["", "Desktop", "Laptop", "Phone", "Tablet", "Device"].contains(name) {
-            return (name == "Phone" || name == "Tablet" ? name : "Device") + " " + String(device.peer.suffix(6))
-        }
-        return devices.contains { $0.peer != device.peer && receiver.deviceName($0) == name }
-            ? name + " · " + String(device.peer.suffix(6)) : name
-    }
-
     @ViewBuilder private func contactRow(_ group: ContactGroup) -> some View {
         if group.devices.isEmpty {
             recipientRow(group.name, peer: group.person, removing: group.id + ":", person: true)
         } else if group.devices.count == 1, group.person == nil, let device = group.devices.first {
-            recipientRow(group.name, peer: device, removing: device.peer, detail: deviceTitle(device, among: group.devices))
+            recipientRow(group.name, peer: device, removing: device.peer, detail: receiver.deviceName(device))
         } else {
             DisclosureGroup {
                 ForEach(group.devices) { device in
-                    recipientRow(deviceTitle(device, among: group.devices), peer: device, removing: device.peer)
+                    recipientRow(receiver.deviceName(device), peer: device, removing: device.peer)
                 }
             } label: {
                 if let person = group.person {
@@ -324,7 +315,8 @@ struct BlipView: View {
     private func sendAction(_ name: String, peer: BlipPeer, detail: String?, sending: Bool) -> some View {
         let availability = receiver.deviceAvailability(peer)
         let hint = detail.map { $0 + ", " + availability } ?? availability
-        let tooltip = name + " · " + (detail ?? availability)
+        let identifier = !receiver.iroh && BlipPolicy.exactPeer(peer.peer) ? " \u{00B7} ID ending in " + peer.peer.suffix(6) : ""
+        let tooltip = name + " \u{00B7} " + (detail ?? availability) + identifier
         return Button { receiver.chooseFiles(to: peer) } label: {
             HStack(spacing: 7) {
                 Circle()

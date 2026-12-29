@@ -28,6 +28,11 @@ Check(names.Single().Name=="Studio Mac","named historical sender stays selectabl
 catalog.SetNicknames(account,new[]{(peer,"Travel MacBook")});
 names=new BlipSenderCatalog(catalogFile).Merge(status,new[]{new BlipDevice{Peer=peer,Name="Updated remote name",NameKnown=true}},new[]{old},Array.Empty<string>());
 Check(names.Single().DisplayName=="Travel MacBook"&&names.Single().Peer==peer,"local nickname survives refresh and restart without changing peer identity");
+var alternateStatus = new BlipStatus { Authenticated = true, UserId = Guid.NewGuid().ToString(), DeviceId = Guid.NewGuid().ToString() };
+var alternate = new BlipSenderCatalog(catalogFile).Merge(alternateStatus, new[] { new BlipDevice { Peer = peer, Name = "Desktop", Online = true } }, [], []);
+Check(alternate.Single().DisplayName == "Updated remote name" && alternate.Single().Online == true &&
+    alternate.Single().Nickname.Length == 0 && alternate.Single().Contact.Length == 0,
+    "an alternate Blip profile can recover the registered name without copying nicknames or contact details");
 var phonePeer=peer.Split(':')[0]+":"+Guid.NewGuid();
 var phones=catalog.Merge(status,new[]{new BlipDevice{Peer=peer,Name="Phone"},new BlipDevice{Peer=phonePeer,Name="Phone"}},Array.Empty<BlipTransfer>(),Array.Empty<string>());
 Check(phones.Count==2&&phones.Select(d=>d.Peer).Distinct().Count()==2,"separate phone identities are retained without duplicate rows");

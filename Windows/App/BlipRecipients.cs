@@ -73,8 +73,6 @@ public sealed partial class MainWindow
             saved = saved[..^7];
         var label = FirstName(recent?.nickname, known?.Nickname, device.HasDeviceName ? device.BaseLabel : null,
             known?.HasRegisteredName == true ? known.Name : null, saved, known?.BaseLabel, device.BaseLabel);
-        if (BlipTrustPolicy.ExactPeer(device.Peer) && label is ("Desktop" or "Laptop" or "Phone" or "Tablet" or "Device"))
-            return (label is "Phone" or "Tablet" ? label : "Device") + " " + device.Peer[^6..];
         return label;
     }
 
@@ -148,7 +146,7 @@ public sealed partial class MainWindow
     }
 
     private string BlipGroupDeviceCaption(BlipDevice device, bool grouped) =>
-        grouped && device.HasDeviceName ? BlipDeviceName(device) : BlipDeviceCaption(device);
+        grouped ? BlipDeviceName(device) : BlipDeviceCaption(device);
 
     private string? BlipPersonName(BlipDevice device, string account)
     {

@@ -52,6 +52,14 @@ import Foundation
             .merge(account: account, selfPeer: account + ":" + account,
                    peers: [BlipPeer(peer: peer, name: "Previous device", history: true)], transfers: [], approved: [])
         precondition(historical.first?.contactName == "Studio tester" && historical.first?.kind == "Phone")
+        let alternate = try BlipContactStore(root.appendingPathComponent("senders.json"))
+        let otherOwner = UUID().uuidString
+        let otherIdentity = otherOwner + ":" + UUID().uuidString
+        let hidden = BlipPeer(peer: peer, name: "Phone", online: true, kind: "Phone")
+        let names = try alternate.merge(account: otherOwner, selfPeer: otherIdentity,
+                                        peers: [hidden], transfers: [], approved: [])
+        precondition(names.count == 1 && names.first?.name == "Remote name")
+        precondition(names.first?.online == true && names.first?.contactName == nil && names.first?.nickname == nil)
         for target in ["file:///private/data","javascript:alert(1)","https://name:password@example.com/"] {
             try Data("[InternetShortcut]\nURL=\(target)".utf8).write(to:file)
             precondition(BlipWebLink.read(file.path)==nil)

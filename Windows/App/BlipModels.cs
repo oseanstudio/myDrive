@@ -41,6 +41,14 @@ public sealed class BlipDevice
     }
     [JsonIgnore] public string DisplayName => BaseLabel;
 
+    internal BlipDevice WithRegisteredName(string name)
+    {
+        var copy = (BlipDevice)MemberwiseClone();
+        copy.Name = name;
+        copy.NameKnown = true;
+        return copy;
+    }
+
     public string RecipientCaption(string account, string device, string? person, bool showDevice)
     {
         if (Peer.StartsWith(account + ":", StringComparison.OrdinalIgnoreCase) ||

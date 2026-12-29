@@ -199,7 +199,21 @@ final class BlipContactStore {
         for peer in transfers.filter({$0.direction=="Incoming"}).map(\.peer)+Array(approved) where BlipPolicy.exactPeer(peer) && known[peer.lowercased()]==nil {
             known[peer.lowercased()]=BlipPeer(peer:peer,name:"Previous device",history:true)
         }
-        known.removeValue(forKey:selfPeer.lowercased());let result=known.values.sorted{$0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending};accounts[key]=result
+        accounts[key] = Array(known.values)
+        accounts[key]?.sort { $0.peer.lowercased() < $1.peer.lowercased() }
+        // Alternate local profiles may receive fewer name fields for the same
+        // device. Recover only its registered name, never its local nickname.
+        let registered = Dictionary(grouping: accounts.values.flatMap { $0 }.filter {
+            $0.hasRegisteredName && BlipPolicy.exactPeer($0.peer)
+        }, by: { $0.peer.lowercased() })
+        let result = known.values.filter { $0.peer.lowercased() != selfPeer.lowercased() }.map { peer in
+            let names = Set((registered[peer.peer.lowercased()] ?? []).map(\.name))
+            guard !peer.hasRegisteredName, names.count == 1, let name = names.first else { return peer }
+            var named = peer
+            named.name = name
+            named.name_known = true
+            return named
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let after=try encoder.encode(accounts)
         if before != after {try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true);try after.write(to:file,options:.atomic)}
         return result

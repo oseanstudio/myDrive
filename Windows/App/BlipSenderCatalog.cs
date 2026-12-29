@@ -31,9 +31,20 @@ public sealed class BlipSenderCatalog
         }
         foreach(string peer in transfers.Where(t=>t.Direction=="Incoming").Select(t=>t.Peer).Concat(approved).Where(BlipTrustPolicy.ExactPeer))
             if(!peers.ContainsKey(peer))peers[peer]=new(){Peer=peer,Name="Previous device",History=true};
-        peers.Remove(self);
-        var result=peers.Values.OrderBy(d=>d.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
-        accounts[account]=result;
+        accounts[account] = peers.Values.OrderBy(d => d.Peer, StringComparer.OrdinalIgnoreCase).ToList();
+        var registered = accounts.Values.SelectMany(list => list)
+            .Where(device => device.HasRegisteredName && BlipTrustPolicy.ExactPeer(device.Peer))
+            .ToLookup(device => device.Peer, StringComparer.OrdinalIgnoreCase);
+        var result = new List<BlipDevice>();
+        foreach (var device in accounts[account].Where(device => !device.Peer.Equals(self, StringComparison.OrdinalIgnoreCase)))
+        {
+            var names = registered[device.Peer].Select(record => record.Name).Distinct().ToArray();
+            if (!device.HasRegisteredName && names.Length == 1)
+                result.Add(device.WithRegisteredName(names[0]));
+            else
+                result.Add(device);
+        }
+        result.Sort((left, right) => StringComparer.CurrentCultureIgnoreCase.Compare(left.Name, right.Name));
         string after=JsonSerializer.Serialize(accounts);
         if(before!=after){Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file+".tmp",after);File.Move(file+".tmp",file,true);}
         return result;
