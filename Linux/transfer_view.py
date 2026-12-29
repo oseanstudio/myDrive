@@ -465,27 +465,32 @@ class TransferView:
                 and self.app.stack.get_visible_child_name() == self.tab):
             self.render()
 
-    def iroh_usernames(self):
+    def iroh_usernames(self, managing=False):
         owner = self.owner(self.snapshot)
         handle = Gtk.Entry(placeholder_text="@username", max_length=25)
-        current = self.snapshot.get("username")
-        if current:
-            handle.set_text("@" + current)
+        published = self.snapshot.get("username") or ""
+        if published:
+            handle.set_text("@" + published)
         name = Gtk.Entry(placeholder_text="Device name", max_length=70)
-        name.set_text(os.uname().nodename)
-        status = Gtk.Label(xalign=0, wrap=True, max_width_chars=42)
+        name.set_text(self.snapshot.get("username_name") or os.uname().nodename)
+        status = Gtk.Label(label=f"Published as @{published}" if published else "", xalign=0, wrap=True, max_width_chars=42)
         results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         devices = self.snapshot.get("devices", [])
 
         def change(action, device=None):
-            query = handle.get_text()
+            if not group.get_sensitive():
+                return
+            group.set_sensitive(False)
+            query = published if action in ("hide", "allow", "revoke") else handle.get_text()
             verb = action if action == "pair" else "username." + action
             device_name = device["name"] if device else name.get_text()
             fields = {"owner": owner, "handle": query, "name": device_name,
                       "id": device["iroh_id"] if device else ""}
-            status.set_text("Contacting the username directory?")
+            status.set_text("Working...")
 
             def finished(reply):
+                nonlocal published
+                group.set_sensitive(True)
                 if action == "lookup":
                     clear(results)
                     if query != handle.get_text():
@@ -493,24 +498,33 @@ class TransferView:
                     for hit in reply["devices"]:
                         title = f"Pair {hit['name']} ? {hit['iroh_id'][-6:]}"
                         results.append(button(title, lambda hit=hit: change("pair", hit)))
-                    status.set_text("Choose a device you recognize." if reply["devices"]
-                                    else "No other devices listed under this username.")
+                    empty = "Only this device is published." if reply.get("published_here") else "No devices found."
+                    status.set_text("" if reply["devices"] else empty)
                 elif action == "pair":
-                    status.set_text("Paired. Ask them to pair your device too.")
+                    status.set_text("Paired.")
                 elif action == "publish":
-                    handle.set_text("@" + reply["handle"])
-                    status.set_text("This device is visible under " + handle.get_text() + ".")
+                    published = reply["handle"]
+                    handle.set_text("@" + published)
+                    name.set_text(reply["name"])
+                    hide.set_sensitive(True)
+                    status.set_text("Published as @" + published)
                 elif action == "hide":
-                    status.set_text("This device is hidden from username lookup.")
+                    published = ""
+                    hide.set_sensitive(False)
+                    status.set_text("Hidden.")
                 elif action == "allow":
-                    status.set_text("Allowed. Publish from that device to make it visible.")
+                    status.set_text("Allowed. Publish from that device.")
                 else:
                     status.set_text("Removed from this username.")
                 if action != "lookup":
                     self.refresh(False)
 
+            def failed(error):
+                group.set_sensitive(True)
+                status.set_text(error)
+
             self.app.work(self.lane, "", lambda: self.blip.iroh_request(verb, **fields),
-                          finished, queue=True, on_error=status.set_text)
+                          finished, queue=True, on_error=failed)
 
         def input_changed(_):
             clear(results)
@@ -518,29 +532,47 @@ class TransferView:
 
         handle.connect("changed", input_changed)
         publishing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        publishing.append(Gtk.Label(label="People who know your username can see published device names.",
-                                    xalign=0, wrap=True, max_width_chars=42))
         publishing.append(name)
         actions = Gtk.Box(spacing=6)
-        actions.append(button("Publish this device", lambda: change("publish")))
-        actions.append(button("Hide", lambda: change("hide")))
+        publish = button("Publish this device", lambda: change("publish"))
+        publish.set_tooltip_text("People who know this username can see the published device name.")
+        actions.append(publish)
+        hide = button("Hide", lambda: change("hide"))
+        hide.set_sensitive(bool(published))
+        actions.append(hide)
         publishing.append(actions)
-        for device in devices:
-            publishing.append(row(device["name"], "",
-                                  button("Allow", lambda d=device: change("allow", d)),
-                                  button("Remove", lambda d=device: change("revoke", d))))
-        details = Gtk.Expander(label="Publish or manage your username")
-        details.set_child(publishing)
+        if managing:
+            for device in devices:
+                publishing.append(row(device["name"], "",
+                                      button("Allow", lambda d=device: change("allow", d)),
+                                      button("Remove", lambda d=device: change("revoke", d))))
         group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        handle.connect("activate", lambda *_: change("lookup"))
         for widget in (handle, button("Find devices", lambda: change("lookup")),
-                       status, results, details):
+                       status, results, publishing):
             group.append(widget)
-        dialog = Gtk.Dialog(title="Iroh usernames", transient_for=self.app.window, modal=True)
+        dialog = Gtk.Dialog(title="Manage username" if managing else "Add device", transient_for=self.app.window, modal=True)
         dialog.set_default_size(344, -1)
         dialog.add_button("Done", Gtk.ResponseType.CLOSE)
         dialog.get_content_area().append(self.app.scrolled_list(group, height=300))
         dialog.connect("response", lambda *_: dialog.close())
         self.app.present_dialog(dialog)
+
+    def render_nearby(self, owner):
+        nearby = self.snapshot.get("nearby") or []
+        if not nearby:
+            return
+        self.page.append(label("Nearby", "heading"))
+        for device in nearby:
+            def pair(device=device):
+                self.app.confirm(
+                    "Pair with " + device["name"],
+                    "Verify ID ending in " + device["id"][-6:] + " on the other device.",
+                    "Pair",
+                    lambda: self.app.work(self.lane, "Pair device",
+                                          lambda: self.blip.iroh_request("pair", owner=owner, id=device["id"], name=device["name"]),
+                                          lambda _: self.refresh(False), queue=True))
+            self.page.append(row(device["name"], device["network"], button("Pair", pair)))
 
     def iroh_devices(self):
         snapshot = self.snapshot
@@ -612,7 +644,7 @@ class TransferView:
             add = menu([("Find by username", self.iroh_usernames), ("Pair by ID", self.iroh_devices)])
             add.set_label("Add device")
             actions.append(add)
-            extra.extend([("Devices and relays", self.iroh_devices), ("Manage username", self.iroh_usernames)])
+            extra.extend([("Devices and relays", self.iroh_devices), ("Manage username", lambda: self.iroh_usernames(managing=True))])
         actions.append(menu(extra))
         self.page.append(actions)
         names = self.names(self.snapshot.get("devices", []), self.catalog(identity))
@@ -648,6 +680,8 @@ class TransferView:
         self.render_recipient_rows()
         if focused and identity:
             self.recipient_entry.grab_focus()
+        if self.is_iroh and identity:
+            self.render_nearby(identity)
         incoming = [transfer for transfer in self.snapshot.get("transfers", [])
                     if transfer.get("direction") == "Incoming" and not transfer.get("dismissed") and not packet(transfer)]
         live = [transfer for transfer in incoming if transfer.get("status") in self.LIVE]

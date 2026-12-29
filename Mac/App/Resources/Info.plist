@@ -47,6 +47,12 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find nearby devices running myDrive for Iroh transfers.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_mydrive-iroh._udp</string>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAppDataUsageDescription</key>

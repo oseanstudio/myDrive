@@ -1,6 +1,8 @@
 //! Account-free transfers. The desktop owns one JSON-lines child per profile.
 //! Endpoint keys never enter UI replies. Peer IDs use the two UUID-shaped
 //! fields of the existing native card model, losslessly encoding all 32 bytes.
+#[cfg(feature = "desktop-discovery")]
+mod discovery;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -175,6 +177,8 @@ struct Settings {
     host: bool,
     #[serde(default)]
     username: Option<String>,
+    #[serde(default)]
+    username_name: Option<String>,
 }
 struct State {
     settings: Settings,
@@ -194,6 +198,8 @@ pub(crate) struct Node {
     state: Arc<Mutex<State>>,
     changes: tokio::sync::watch::Sender<()>,
     waiting: Arc<tokio::sync::Semaphore>,
+    #[cfg(feature = "desktop-discovery")]
+    nearby: discovery::Nearby,
 }
 impl Node {
     pub(crate) async fn close(&self) {
@@ -292,6 +298,8 @@ impl Node {
                 state: Arc::new(Mutex::new(state)),
                 changes: tokio::sync::watch::channel(()).0,
                 waiting: Arc::new(tokio::sync::Semaphore::new(12)),
+                #[cfg(feature = "desktop-discovery")]
+                nearby: discovery::Nearby::default(),
             },
             lock,
         ))
@@ -359,6 +367,10 @@ impl Node {
                 Ok(json!({"ok":true,"entries":entries}))
             }
             "poll" | "status" | "search" => {
+                #[cfg(feature = "desktop-discovery")]
+                let nearby = self.nearby.devices(&s.settings.peers);
+                #[cfg(not(feature = "desktop-discovery"))]
+                let nearby: Vec<Value> = Vec::new();
                 let (user, device) = self.me.split_once(':').unwrap();
                 let mut devices = Vec::new();
                 for (id, name) in &s.settings.peers {
@@ -385,8 +397,9 @@ impl Node {
                         "receive_policy_verified":true,"desktop_session":false,
                         "registration":"REGISTERED","iroh_id":self.ep.id().to_string()
                     },
-                    "devices":devices,"people":[],"transfers":transfers,
+                    "devices":devices,"nearby":nearby,"people":[],"transfers":transfers,
                     "relays":s.settings.relays,"host":s.settings.host,"username":s.settings.username,
+                    "username_name":s.settings.username_name,
                     "holding":s.jobs.values().filter(|j|j.role==Role::Relay && !j.done()).count(),
                     "recovery_count":s.blocked.len()
                 }))
@@ -520,6 +533,8 @@ pub fn run(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<()> {
         .block_on(async {
             let (node, _lock) = Node::open(root, downloads).await?;
             node.start();
+            #[cfg(feature = "desktop-discovery")]
+            let _discovery = node.start_discovery();
             let (tx, mut rx) = tokio::sync::mpsc::channel(4);
             std::thread::spawn(move || {
                 for line in std::io::stdin().lock().lines().map_while(Result::ok) {

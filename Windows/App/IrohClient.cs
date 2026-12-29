@@ -6,12 +6,16 @@ using System.Text.Json;
 
 namespace MyDrive;
 
+internal sealed record IrohNearbyDevice(string Id, string Name, string Network);
+
 internal sealed class IrohClient
 {
     private readonly SemaphoreSlim gate = new(1, 1);
     private Process? engine;
     private string folder = "";
     internal string Username { get; private set; } = "";
+    internal string UsernameName { get; private set; } = "";
+    internal IrohNearbyDevice[] Nearby { get; private set; } = [];
     internal string Id { get; private set; } = "";
     internal bool Hosting { get; private set; }
     internal int Holding { get; private set; }
@@ -75,6 +79,11 @@ internal sealed class IrohClient
         Id = data.GetProperty("status").GetProperty("iroh_id").GetString()!;
         Hosting = data.GetProperty("host").GetBoolean();
         Username = data.GetProperty("username").GetString() ?? "";
+        UsernameName = data.TryGetProperty("username_name", out var name) ? name.GetString() ?? "" : "";
+        Nearby = data.TryGetProperty("nearby", out var devices)
+            ? devices.EnumerateArray().Select(item => new IrohNearbyDevice(item.GetProperty("id").GetString()!,
+                item.GetProperty("name").GetString()!, item.GetProperty("network").GetString()!)).ToArray()
+            : [];
         Holding = data.GetProperty("holding").GetInt32();
         RecoveryCount = data.TryGetProperty("recovery_count", out var count) ? count.GetInt32() : 0;
         Relays = data.GetProperty("relays").Deserialize<string[]>() ?? [];
@@ -126,7 +135,7 @@ public sealed partial class MainWindow
         var owner = BlipOwner;
         var panel = new StackPanel { Spacing = 8 };
         var handle = new TextBox { Header = "Username", PlaceholderText = "@username", MaxLength = 25 };
-        var label = new TextBox { Header = "Name to show for this device", PlaceholderText = Environment.MachineName, MaxLength = 70 };
+        var label = new TextBox { Header = "Device name", PlaceholderText = Environment.MachineName, MaxLength = 70 };
         var result = QuickText("", 12);
         result.TextWrapping = TextWrapping.Wrap;
         var devices = new StackPanel { Spacing = 4 };
@@ -142,8 +151,10 @@ public sealed partial class MainWindow
             XamlRoot = root.XamlRoot, Title = managing ? "Manage username" : "Add device", CloseButtonText = "Done",
             Content = new ScrollViewer { Content = panel, MaxHeight = compact ? 235 : 425 }
         };
-        handle.Text = !managing || iroh.Username.Length == 0 ? "" : "@" + iroh.Username;
-        label.Text = Environment.MachineName;
+        string published = iroh.Username;
+        handle.Text = published.Length == 0 ? "" : "@" + published;
+        label.Text = iroh.UsernameName.Length == 0 ? Environment.MachineName : iroh.UsernameName;
+        if (published.Length > 0) result.Text = "Published as @" + published;
 
         bool working = false;
         async Task Change(Func<Task> operation)
@@ -151,18 +162,21 @@ public sealed partial class MainWindow
             if (!IrohMode || owner != BlipOwner || working) return;
             var previous = result.Text;
             working = true;
-            result.Text = "Contacting the username directory?";
+            panel.IsHitTestVisible = false;
+            result.Text = "Working...";
             try
             {
                 await operation();
-                if (result.Text == "Contacting the username directory?") result.Text = previous;
+                if (result.Text == "Working...") result.Text = previous;
             }
             catch (Exception error) { result.Text = error.Message; }
-            finally { working = false; }
+            finally { working = false; panel.IsHitTestVisible = true; }
         }
 
         Task<JsonElement> Command(string action, string? id = null) =>
-            IrohCall(new { action, owner, handle = handle.Text, name = label.Text, id });
+            IrohCall(new { action, owner,
+                handle = action is "username.allow" or "username.revoke" or "username.hide" ? published : handle.Text,
+                name = label.Text, id });
         controls.Children.Add(QuickButton("Find", () => _ = Change(async () =>
         {
             var query = handle.Text;
@@ -173,34 +187,40 @@ public sealed partial class MainWindow
             {
                 var id = entry.GetProperty("id").GetString()!;
                 var name = entry.GetProperty("name").GetString()!;
-                var button = QuickButton($"{name} ? {id[^6..]}", () => _ = Change(async () =>
+                var button = QuickButton($"{name} \u00B7 {id[^6..]}", () => _ = Change(async () =>
                 {
                     await IrohCall(new { action = "pair", owner, name, id });
                     result.Text = $"Paired {name}. Ask them to pair your device too.";
                 }));
                 devices.Children.Add(button);
             }
+            bool ownPublication = reply.TryGetProperty("published_here", out var here) && here.GetBoolean();
             result.Text = devices.Children.Count == 0
-                ? "No other devices listed under this username."
-                : "Choose a device you recognize to pair.";
+                ? (ownPublication ? "Only this device is published." : "No devices found.")
+                : "";
         })));
-        controls.Children.Add(QuickButton("Use my username", () =>
-        {
-            handle.Text = iroh.Username.Length == 0 ? "" : "@" + iroh.Username;
-            devices.Children.Clear();
-        }));
-        publishing.Children.Add(QuickButton("Publish this device", () => _ = Change(async () =>
+        Button? hide = null;
+        var publish = QuickButton("Publish this device", () => _ = Change(async () =>
         {
             var reply = await Command("username.publish");
-            handle.Text = "@" + reply.GetProperty("handle").GetString();
-            result.Text = $"People who know {handle.Text} can now find this device.";
-        })));
-        publishing.Children.Add(QuickButton("Hide", () => _ = Change(async () =>
+            published = reply.GetProperty("handle").GetString()!;
+            handle.Text = "@" + published;
+            label.Text = reply.GetProperty("name").GetString() ?? label.Text;
+            if (hide != null) hide.IsEnabled = true;
+            result.Text = "Published as " + handle.Text;
+        }));
+        ToolTipService.SetToolTip(publish, "People who know this username can see the published device name.");
+        publishing.Children.Add(publish);
+        hide = QuickButton("Hide", () => _ = Change(async () =>
         {
             await Command("username.hide");
-            result.Text = "This device is hidden from username lookup.";
-        })));
-        var paired = new ComboBox { Header = "Allow another paired device", PlaceholderText = "Choose device" };
+            published = "";
+            if (hide != null) hide.IsEnabled = false;
+            result.Text = "Hidden.";
+        }));
+        hide.IsEnabled = published.Length > 0;
+        publishing.Children.Add(hide);
+        var paired = new ComboBox { Header = "Share username with", PlaceholderText = "Choose device" };
         foreach (var device in blipSnapshot?.Devices ?? [])
             paired.Items.Add(new ComboBoxItem { Content = device.Name, Tag = device.Peer.Replace("-", "").Replace(":", "") });
         var grants = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -208,7 +228,7 @@ public sealed partial class MainWindow
         {
             if (paired.SelectedItem is not ComboBoxItem { Tag: string id }) throw new IOException("Choose a paired device.");
             await Command(action, id);
-            result.Text = action == "username.allow" ? "Allowed. Publish from that device to make it visible." : "Removed from this username.";
+            result.Text = action == "username.allow" ? "Allowed. Publish from that device." : "Removed from this username.";
         });
         grants.Children.Add(QuickButton("Allow", () => Grant("username.allow")));
         grants.Children.Add(QuickButton("Remove", () => Grant("username.revoke")));
@@ -217,18 +237,59 @@ public sealed partial class MainWindow
         panel.Children.Add(result);
         panel.Children.Add(devices);
         var settings = new StackPanel { Spacing = 6 };
-        settings.Children.Add(QuickText("People who know your username can see published device names.", 12));
         settings.Children.Add(label);
         settings.Children.Add(publishing);
-        settings.Children.Add(paired);
-        settings.Children.Add(grants);
-        panel.Children.Add(new Expander { Header = "Publish or manage your username", Content = settings, IsExpanded = managing });
+        if (managing && paired.Items.Count > 0)
+        {
+            settings.Children.Add(paired);
+            settings.Children.Add(grants);
+        }
+        panel.Children.Add(settings);
         bool byId = false;
         if (!managing) panel.Children.Add(QuickButton("Pair by ID instead", () => { byId = true; dialog.Hide(); }));
         await ShowDialog(dialog);
         if (byId && IrohMode && owner == BlipOwner) { await ManageIroh(); return; }
         await RefreshBlip();
         Render();
+    }
+
+    private void RenderIrohNearby()
+    {
+        if (iroh.Nearby.Length == 0) return;
+        page.Children.Add(QuickText("Nearby", 12, true));
+        foreach (var device in iroh.Nearby)
+        {
+            var row = new Grid { ColumnSpacing = 5 };
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var name = QuickText($"{device.Name} ({device.Network})", 12);
+            name.VerticalAlignment = VerticalAlignment.Center;
+            ToolTipService.SetToolTip(name, device.Name);
+            row.Children.Add(name);
+            var pair = QuickButton("Pair", () => _ = PairNearbyIroh(device));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(pair, "Pair " + device.Name);
+            Grid.SetColumn(pair, 1);
+            row.Children.Add(pair);
+            page.Children.Add(row);
+        }
+    }
+
+    private async Task PairNearbyIroh(IrohNearbyDevice device)
+    {
+        if (!IrohMode || modalDepth > 0 || busy) return;
+        var owner = BlipOwner;
+        var confirm = new ContentDialog
+        {
+            XamlRoot = root.XamlRoot, Title = "Pair with " + device.Name, PrimaryButtonText = "Pair",
+            CloseButtonText = "Cancel", Content = Text($"Verify ID ending in {device.Id[^6..]} on the other device.", 12)
+        };
+        if (await ShowDialog(confirm) != ContentDialogResult.Primary || !IrohMode || owner != BlipOwner) return;
+        try
+        {
+            await IrohCall(new { action = "pair", owner, id = device.Id, name = device.Name });
+            await RefreshBlip();
+        }
+        catch (Exception error) { Error(error); }
     }
 
     private async Task ManageIroh()

@@ -106,16 +106,64 @@ struct IrohDevicesView: View {
     }
 }
 
+struct IrohNearbyDevice: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let network: String
+
+    init?(_ raw: JSON) {
+        id = raw.str("id")
+        name = raw.str("name")
+        network = raw.str("network")
+        guard !id.isEmpty, !name.isEmpty else { return nil }
+    }
+}
+
+struct IrohNearbyView: View {
+    @ObservedObject var receiver: BlipReceiver
+    @State private var selection: IrohNearbyDevice?
+    @State private var error = ""
+
+    var body: some View {
+        if !receiver.irohNearby.isEmpty {
+            Text("Nearby").font(.caption).fontWeight(.semibold)
+            ForEach(receiver.irohNearby) { device in
+                HStack {
+                    Text(device.name).lineLimit(1)
+                    Text(device.network).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Pair") { selection = device }.controlSize(.small)
+                        .accessibilityLabel("Pair " + device.name)
+                }
+            }
+            .confirmationDialog("Pair with " + (selection?.name ?? ""), isPresented: Binding(
+                get: { selection != nil }, set: { if !$0 { selection = nil } }), titleVisibility: .visible,
+                presenting: selection) { device in
+                    Button("Pair " + device.name) {
+                        let owner = receiver.recipientOwner
+                        Task {
+                            do {
+                                _ = try await receiver.client.request("pair", ["owner": owner, "id": device.id, "name": device.name])
+                                await receiver.refresh()
+                            } catch { self.error = error.localizedDescription }
+                        }
+                    }
+                } message: { device in
+                    Text("Verify ID ending in " + device.id.suffix(6) + " on the other device.")
+                }
+        }
+        if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
+    }
+}
+
 struct IrohUsernamesView: View {
     @ObservedObject var receiver: BlipReceiver
     let managing: Bool
-    @State private var expanded = false
     @State private var handle = ""
     @State private var label = Host.current().localizedName ?? "Mac"
     @State private var results: [BlipPeer] = []
     @State private var status = ""
     @State private var busy = false
-    @State private var selected = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -127,39 +175,42 @@ struct IrohUsernamesView: View {
             ForEach(results) { device in
                 Button("Pair \(device.name) \u{00B7} \(device.peer.suffix(6))") { change("pair", id: device.peer, name: device.name) }
             }
-            DisclosureGroup("Publish or manage your username", isExpanded: $expanded) {
-                Text("People who know your username can see published device names.").font(.caption)
-                TextField("Device name", text: $label)
-                HStack {
-                    Button("Publish this device") { change("publish", name: label) }
+            TextField("Device name", text: $label)
+            HStack {
+                Button("Publish this device") { change("publish", name: label) }
+                    .disabled(handle.isEmpty || label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("People who know this username can see the published device name.")
+                if !receiver.irohUsername.isEmpty {
                     Button("Hide") { change("hide") }
                 }
-                if !receiver.recipients.isEmpty {
-                    Picker("Paired device", selection: $selected) {
-                        Text("Choose device").tag("")
-                        ForEach(receiver.recipients) { device in
-                            Text(device.name).tag(device.peer.filter { $0 != "-" && $0 != ":" })
+            }
+            if managing && !receiver.recipients.isEmpty {
+                Menu("Share username with") {
+                    ForEach(receiver.recipients) { device in
+                        Menu(device.name) {
+                            let id = device.peer.filter { $0 != "-" && $0 != ":" }
+                            Button("Allow") { change("allow", id: id) }
+                            Button("Remove") { change("revoke", id: id) }
                         }
                     }
-                    HStack {
-                        Button("Allow") { change("allow", id: selected) }
-                        Button("Remove") { change("revoke", id: selected) }
-                    }.disabled(selected.isEmpty)
                 }
             }
         }.controlSize(.small).disabled(busy)
             .onAppear {
-                expanded = managing
-                if managing && !receiver.irohUsername.isEmpty { handle = "@" + receiver.irohUsername }
+                if !receiver.irohUsername.isEmpty {
+                    handle = "@" + receiver.irohUsername
+                    status = "Published as " + handle
+                }
+                if !receiver.irohUsernameName.isEmpty { label = receiver.irohUsernameName }
             }
     }
 
     private func change(_ action: String, id: String = "", name: String = "") {
         guard !busy else { return }
         busy = true
-        status = "Contacting the username directory..."
+        status = "Working..."
         if action == "lookup" { results = [] }
-        let query = handle
+        let query = ["hide", "allow", "revoke"].contains(action) ? receiver.irohUsername : handle
         let owner = receiver.recipientOwner
         Task {
             defer { busy = false }
@@ -173,11 +224,14 @@ struct IrohUsernamesView: View {
                         guard let entry = entry as? JSON else { return nil }
                         return BlipPeer(peer: entry.str("id"), name: entry.str("name"))
                     }
-                    status = results.isEmpty ? "No other devices listed under this username." : "Choose a device you recognize."
-                case "pair": status = "Paired \(name). Ask them to pair your device too."
-                case "publish": status = "This device is visible under @" + reply.str("handle") + "."
-                case "hide": status = "This device is hidden from username lookup."
-                case "allow": status = "Allowed. Publish from that device to make it visible."
+                    status = results.isEmpty ? (reply.bool("published_here") ? "Only this device is published." : "No devices found.") : ""
+                case "pair": status = "Paired \(name)."
+                case "publish":
+                    handle = "@" + reply.str("handle")
+                    label = reply.str("name")
+                    status = "Published as " + handle
+                case "hide": status = "Hidden."
+                case "allow": status = "Allowed. Publish from that device."
                 default: status = "Removed from this username."
                 }
                 await receiver.refresh()

@@ -193,7 +193,11 @@ impl Node {
     }
     async fn connect(&self, to: &str) -> Result<Connection> {
         let id = endpoint(to)?;
-        let c = timeout(Duration::from_secs(6), self.ep.connect(id, ALPN))
+        #[cfg(feature = "desktop-discovery")]
+        let address = self.nearby.address(id);
+        #[cfg(not(feature = "desktop-discovery"))]
+        let address = id;
+        let c = timeout(Duration::from_secs(6), self.ep.connect(address, ALPN))
             .await?
             .map_err(|e| anyhow!("{e}"))?;
         Ok(c)

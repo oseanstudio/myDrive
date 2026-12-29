@@ -47,6 +47,8 @@ struct BlipQueuedSend: Codable, Identifiable {
     @Published private(set) var irohID = ""
     @Published private(set) var irohRecovery = 0
     @Published private(set) var irohUsername = ""
+    @Published private(set) var irohUsernameName = ""
+    @Published private(set) var irohNearby: [IrohNearbyDevice] = []
     @Published private(set) var irohHost = false
     @Published private(set) var irohRelays: [String] = []
     func clearIrohTrust(_ peer: BlipPeer) {
@@ -641,6 +643,10 @@ struct BlipQueuedSend: Codable, Identifiable {
             if iroh {
                 let username = value.str("username")
                 if irohUsername != username { irohUsername = username }
+                let publishedName = value.str("username_name")
+                if irohUsernameName != publishedName { irohUsernameName = publishedName }
+                let nearby = value.array("nearby").compactMap { ($0 as? JSON).flatMap(IrohNearbyDevice.init) }
+                if irohNearby != nearby { irohNearby = nearby }
                 let id = status.str("iroh_id")
                 if irohID != id { irohID = id }
                 let recovery = value["recovery_count"] as? Int ?? 0

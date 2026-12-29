@@ -16,13 +16,19 @@ Switching tabs leaves both desktop receivers running. Existing transfers and con
 
 ## Usernames
 
-Open **Manage username** from the Iroh desktop options menu, or **Iroh usernames** on a phone. Under **Publish or manage your username**, enter a username and the name to show for this device, then publish. A username starts with a letter, uses 3?24 letters, digits or underscores, and ignores capitalization.
+Open **Manage username** from the Iroh desktop options menu, or **Iroh usernames** on a phone. Enter a username and device name, then select **Publish this device**. A username starts with a letter, uses 3 to 24 letters, digits or underscores, and ignores capitalization.
 
 To pair, enter the person's exact username, choose **Find**, then pick a device you recognize. Ask the other person to pair your device too. Previously paired devices keep their original IDs if the directory entry changes. Username lookup grants no automatic receive, clipboard or relay permissions.
 
-To share one username across devices, pair the second device with the device that claimed the username. Allow the second device from the username owner, then publish from that device under the same username. The owner's **Remove** button revokes its permission to publish. **Hide** removes the current device from lookup while keeping the username reserved. Keep the Iroh profile of the device that claimed the username to manage its permissions.
+To share one username across devices, pair the second device with the device that claimed the username. On the owner, open **Manage username** and allow the second device. Then publish from the second device under the same username. The owner's **Remove** button revokes its permission to publish. **Hide** removes the current device from lookup while keeping the username reserved. Keep the Iroh profile of the device that claimed the username to manage its permissions.
 
 The directory has no browse list or partial-name search. People who know or guess a username can see the names and IDs of devices currently published under it. Files and transfers still go through Iroh. You can also pair by ID if the directory is unavailable.
+
+## Nearby devices
+
+The desktop Iroh tab automatically shows nearby computers running a compatible version of myDrive. LAN discovery uses Bonjour over IPv4. Tailscale discovery uses the locally installed Tailscale client and UDP port 37592 between connected tailnet peers. The **Pair** action shows an ID suffix to verify. Pair on both computers to send files or links.
+
+Nearby discovery advertises the computer name and its public Iroh ID to peers on that network. It does not publish a username or change automatic receive and relay permissions. If local network access is requested on macOS, allow it to discover devices on the LAN.
 
 ## Offline delivery
 

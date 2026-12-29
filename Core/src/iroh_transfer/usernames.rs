@@ -76,7 +76,7 @@ async fn read_profile(mut reply: reqwest::Response) -> Result<Profile> {
     Ok(result)
 }
 
-fn valid_device_name(name: &str) -> bool {
+pub(super) fn valid_device_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 100 && !name.chars().any(char::is_control)
 }
 
@@ -139,6 +139,7 @@ impl Node {
         }
         let url = Url::parse(&format!("{origin}/v1/{handle}"))?;
         let client = Client::builder()
+            .user_agent(concat!("myDrive/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(8))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
@@ -150,9 +151,10 @@ impl Node {
                 .context("Could not reach the username directory")?;
             read_profile(response).await
         };
-        let profile = read().await?;
+        let mut profile = read().await?;
         if op == "lookup" {
             let own_id = self.ep.id().to_string();
+            let published_here = profile.devices.iter().any(|device| device.id == own_id);
             let mut devices = Vec::new();
             for device in profile.devices.into_iter().filter(|d| d.id != own_id) {
                 let id: EndpointId = device
@@ -167,41 +169,63 @@ impl Node {
                     "peer": peer(id)
                 }));
             }
-            return Ok(json!({"ok":true, "handle":handle, "devices":devices}));
+            return Ok(
+                json!({"ok":true, "handle":handle, "devices":devices, "published_here":published_here}),
+            );
         }
-        // Pairings or the active username may have changed during the directory read.
-        validate(&self.state.lock().await.settings)?;
-        let message = serde_json::to_string(&Change {
-            handle: &handle,
-            audience: url.origin().ascii_serialization(),
-            actor: self.ep.id().to_string(),
-            revision: profile.revision,
-            action: op,
-            name,
-            target,
-        })?;
-        let signature = self
-            .key
-            .sign(format!("{SIGNATURE_DOMAIN}{message}").as_bytes());
-        let response = client
-            .post(url)
-            .json(&json!({"message":message,"signature":hex::encode(signature.to_bytes())}))
-            .send()
-            .await
-            .context("Could not reach the username directory")?;
-        read_profile(response).await?;
+        let actor = self.ep.id().to_string();
+        let mut attempt = 0;
+        let updated = loop {
+            // Pairings or the active username may have changed during the directory read.
+            validate(&self.state.lock().await.settings)?;
+            let message = serde_json::to_string(&Change {
+                handle: &handle,
+                audience: url.origin().ascii_serialization(),
+                actor: actor.clone(),
+                revision: profile.revision,
+                action: op,
+                name,
+                target,
+            })?;
+            let signature = self
+                .key
+                .sign(format!("{SIGNATURE_DOMAIN}{message}").as_bytes());
+            let response = client
+                .post(url.clone())
+                .json(&json!({"message":message,"signature":hex::encode(signature.to_bytes())}))
+                .send()
+                .await
+                .context("Could not reach the username directory")?;
+            if response.status() == StatusCode::CONFLICT && attempt == 0 {
+                attempt += 1;
+                profile = read().await?;
+                continue;
+            }
+            break read_profile(response).await?;
+        };
+        if op == "publish" {
+            ensure!(
+                updated
+                    .devices
+                    .iter()
+                    .any(|device| device.id == actor && device.name == name),
+                "The directory did not confirm publication"
+            );
+        }
         if matches!(op, "publish" | "hide") {
             let mut s = self.state.lock().await;
             let mut settings = s.settings.clone();
             if op == "publish" {
                 settings.username = Some(handle.clone());
+                settings.username_name = Some(name.to_owned());
             } else if settings.username.as_deref() == Some(&handle) {
                 settings.username = None;
+                settings.username_name = None;
             }
             save(&self.root.join("peers"), &settings)?;
             s.settings = settings;
         }
-        Ok(json!({"ok":true,"handle":handle}))
+        Ok(json!({"ok":true,"handle":handle,"name":name}))
     }
 }
 

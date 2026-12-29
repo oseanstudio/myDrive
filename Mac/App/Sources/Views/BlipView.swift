@@ -42,7 +42,7 @@ struct BlipView: View {
                     }
                 } else if panel == .manage {
                     IrohDevicesView(receiver: receiver)
-                } else if receiver.connected && receiver.recipients.isEmpty {
+                } else if receiver.connected && receiver.recipients.isEmpty && receiver.irohNearby.isEmpty {
                     Text("Add a device to send files and links.").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -51,6 +51,7 @@ struct BlipView: View {
             }
             if !receiver.iroh || receiver.recipients.count > 5 || !query.isEmpty { searchRow }
             if receiver.connected { recipientPanel }
+            if receiver.iroh && receiver.connected && panel == nil { IrohNearbyView(receiver: receiver) }
             if !receiver.iroh && receiver.canSetUpBlip {
                 Button("Set up Blip…", action: receiver.setUpBlip).controlSize(.small)
             }

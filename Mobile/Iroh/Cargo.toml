@@ -7,6 +7,9 @@ license = "MIT"
 [lib]
 crate-type = ["staticlib", "cdylib"]
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("desktop-discovery"))'] }
+
 [dependencies]
 iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util", "fs", "sync"] }

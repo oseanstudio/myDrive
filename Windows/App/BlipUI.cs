@@ -230,6 +230,7 @@ public sealed partial class MainWindow
                 var snapshot = session.Snapshot;
                 string signature = System.Text.Json.JsonSerializer.Serialize(new {
                     running = BlipRunning, session.Failure, status = snapshot?.Status, devices = snapshot?.Devices, people = snapshot?.People,
+                    nearby = session.IsIroh ? iroh.Nearby : null,
                     transfers = snapshot?.Transfers.Where(t => t.IsLive || t.Direction == "Incoming" && t.HasError), blipRelayWaiting, blipRelayQueued, waitingPhoneLinks, standbyWaiting,
                 });
                 DispatcherQueue.TryEnqueue(() =>
@@ -284,8 +285,9 @@ public sealed partial class MainWindow
             if (iroh.RecoveryCount > 0) page.Children.Add(QuickText("Some Iroh records could not be read. Restore them from backup and restart myDrive.", 12));
             if (blipFailure.Length > 0) page.Children.Add(QuickText(blipFailure, 12));
             else if (blipSnapshot == null) page.Children.Add(QuickText("Starting Iroh...", 12));
-            else if (blipSnapshot.Devices.Count == 0) page.Children.Add(QuickText("Add a device to send files and links.", 12));
+            else if (blipSnapshot.Devices.Count == 0 && iroh.Nearby.Length == 0) page.Children.Add(QuickText("Add a device to send files and links.", 12));
             RenderBlipRecipients();
+            RenderIrohNearby();
             AddLiveBlipTransfers("Incoming");
             return;
         }
