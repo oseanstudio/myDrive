@@ -203,17 +203,23 @@ final class BlipContactStore {
         accounts[key]?.sort { $0.peer.lowercased() < $1.peer.lowercased() }
         // Alternate local profiles may receive fewer name fields for the same
         // device. Recover only its registered name, never its local nickname.
-        let registered = Dictionary(grouping: accounts.values.flatMap { $0 }.filter {
-            $0.hasRegisteredName && BlipPolicy.exactPeer($0.peer)
-        }, by: { $0.peer.lowercased() })
-        let result = known.values.filter { $0.peer.lowercased() != selfPeer.lowercased() }.map { peer in
-            let names = Set((registered[peer.peer.lowercased()] ?? []).map(\.name))
-            guard !peer.hasRegisteredName, names.count == 1, let name = names.first else { return peer }
-            var named = peer
-            named.name = name
-            named.name_known = true
-            return named
-        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        var registered: [String: Set<String>] = [:]
+        for devices in accounts.values {
+            for peer in devices where peer.hasRegisteredName && BlipPolicy.exactPeer(peer.peer) {
+                registered[peer.peer.lowercased(), default: []].insert(peer.name)
+            }
+        }
+        let selfID = selfPeer.lowercased()
+        var result: [BlipPeer] = []
+        for var peer in known.values where peer.peer.lowercased() != selfID {
+            if !peer.hasRegisteredName, let names = registered[peer.peer.lowercased()],
+               names.count == 1, let name = names.first {
+                peer.name = name
+                peer.name_known = true
+            }
+            result.append(peer)
+        }
+        result.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let after=try encoder.encode(accounts)
         if before != after {try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true);try after.write(to:file,options:.atomic)}
         return result
