@@ -7,6 +7,17 @@ using System.Text.Json;
 namespace MyDrive;
 
 internal sealed record IrohNearbyDevice(string Id, string Name, string Network);
+internal sealed record IrohPairRequest(string Id, string Peer, string Name, bool Incoming, string Status)
+{
+    public string DeviceId => Peer.Replace("-", "").Replace(":", "");
+    public string Detail => Incoming ? $"Verify Iroh ID ending in {DeviceId[^6..]}" : Status switch
+    {
+        "Pending" => "Waiting for approval",
+        "Declined" => "Request declined",
+        "Cancelling" => "Cancelling request",
+        _ => "Sending when device is reachable"
+    };
+}
 
 internal sealed class IrohClient
 {
@@ -16,6 +27,7 @@ internal sealed class IrohClient
     internal string Username { get; private set; } = "";
     internal string UsernameName { get; private set; } = "";
     internal IrohNearbyDevice[] Nearby { get; private set; } = [];
+    internal IrohPairRequest[] PairRequests { get; private set; } = [];
     internal string Id { get; private set; } = "";
     internal bool Hosting { get; private set; }
     internal int Holding { get; private set; }
@@ -68,6 +80,13 @@ internal sealed class IrohClient
             }
             catch { Close(); throw; }
             if (!reply.GetProperty("ok").GetBoolean()) throw new IOException(reply.GetProperty("error").GetString());
+            if (reply.TryGetProperty("pair_requests", out var pairing))
+            {
+                PairRequests = pairing.EnumerateArray().Select(item => new IrohPairRequest(
+                    item.GetProperty("id").GetString()!, item.GetProperty("peer").GetString()!,
+                    item.GetProperty("name").GetString()!, item.GetProperty("direction").GetString() == "Incoming",
+                    item.GetProperty("status").GetString()!)).ToArray();
+            }
             return reply;
         }
         finally { gate.Release(); }
@@ -189,8 +208,9 @@ public sealed partial class MainWindow
                 var name = entry.GetProperty("name").GetString()!;
                 var button = QuickButton($"{name} \u00B7 {id[^6..]}", () => _ = Change(async () =>
                 {
-                    await IrohCall(new { action = "pair", owner, name, id });
-                    result.Text = $"Paired {name}. Ask them to pair your device too.";
+                    var request = await IrohCall(new { action = "pair.request", owner, name, id });
+                    result.Text = request.TryGetProperty("paired", out var paired) && paired.GetBoolean()
+                        ? "Already paired." : "Pairing request queued.";
                 }));
                 devices.Children.Add(button);
             }
@@ -255,9 +275,11 @@ public sealed partial class MainWindow
 
     private void RenderIrohNearby()
     {
-        if (iroh.Nearby.Length == 0) return;
+        var queued = iroh.PairRequests.Where(request => !request.Incoming).Select(request => request.DeviceId).ToHashSet();
+        var nearby = iroh.Nearby.Where(device => !queued.Contains(device.Id)).ToArray();
+        if (nearby.Length == 0) return;
         page.Children.Add(QuickText("Nearby", 12, true));
-        foreach (var device in iroh.Nearby)
+        foreach (var device in nearby)
         {
             var row = new Grid { ColumnSpacing = 5 };
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
@@ -280,16 +302,72 @@ public sealed partial class MainWindow
         var owner = BlipOwner;
         var confirm = new ContentDialog
         {
-            XamlRoot = root.XamlRoot, Title = "Pair with " + device.Name, PrimaryButtonText = "Pair",
+            XamlRoot = root.XamlRoot, Title = "Pair with " + device.Name, PrimaryButtonText = "Send request",
             CloseButtonText = "Cancel", Content = Text($"Verify ID ending in {device.Id[^6..]} on the other device.", 12)
         };
         if (await ShowDialog(confirm) != ContentDialogResult.Primary || !IrohMode || owner != BlipOwner) return;
         try
         {
-            await IrohCall(new { action = "pair", owner, id = device.Id, name = device.Name });
+            await IrohCall(new { action = "pair.request", owner, id = device.Id, name = device.Name });
             await RefreshBlip();
+            if (IrohMode && owner == BlipOwner) Render();
         }
         catch (Exception error) { Error(error); }
+    }
+
+    private HashSet<string> notifiedIrohRequests = new(StringComparer.Ordinal);
+
+    private void NotifyIrohPairRequests()
+    {
+        var incoming = iroh.PairRequests.Where(request => request.Incoming).Select(request => request.Id).ToHashSet();
+        var hasNew = notifiedIrohRequests.Count == 0 && incoming.Count > 0;
+        notifiedIrohRequests = incoming;
+        if (!hasNew || quitting || (IrohMode && AppWindow.IsVisible && currentView == "iroh")) return;
+        tray?.ShowBalloon("myDrive: Iroh pairing request", "Review the request in myDrive.", () =>
+        {
+            if (quitting || busy || modalDepth != 0) return;
+            NavigateQuick("iroh");
+            if (!AppWindow.IsVisible) SetMode(true);
+        });
+    }
+
+    private void RenderIrohPairRequests()
+    {
+        if (iroh.PairRequests.Length == 0) return;
+        page.Children.Add(QuickText("Pairing requests", 12, true));
+        foreach (var request in iroh.PairRequests)
+        {
+            var card = new StackPanel { Spacing = 3 };
+            card.Children.Add(QuickText(request.Name, 12, true));
+            var detail = QuickText(request.Detail, 11);
+            ToolTipService.SetToolTip(detail, request.DeviceId);
+            card.Children.Add(detail);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            if (request.Incoming)
+            {
+                buttons.Children.Add(QuickButton("Decline", () => _ = AnswerIrohPair(request, "decline")));
+                buttons.Children.Add(QuickButton("Accept", () => _ = AnswerIrohPair(request, "accept")));
+            }
+            else if (request.Status != "Cancelling")
+            {
+                buttons.Children.Add(QuickButton(request.Status == "Declined" ? "Dismiss" : "Cancel",
+                    () => _ = AnswerIrohPair(request, "cancel")));
+            }
+            card.Children.Add(buttons);
+            page.Children.Add(card);
+        }
+    }
+
+    private async Task AnswerIrohPair(IrohPairRequest request, string action)
+    {
+        if (busy || !IrohMode) return;
+        var owner = BlipOwner;
+        await Run("Pairing request", async token =>
+        {
+            await IrohCall(new { action = "pair." + action, id = request.Id, peer = request.Peer, owner }, token);
+            await RefreshBlip();
+        });
+        if (IrohMode && owner == BlipOwner) Render();
     }
 
     private async Task ManageIroh()
@@ -303,7 +381,7 @@ public sealed partial class MainWindow
             data.SetText(code.Text);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
         }));
-        var name = new TextBox { Header = "Device name", MaxLength = 70 };
+        var name = new TextBox { Header = "Device name for manual pairing", MaxLength = 70 };
         var id = new TextBox { Header = "Other device ID", MaxLength = 128 };
         panel.Children.Add(name);
         panel.Children.Add(id);

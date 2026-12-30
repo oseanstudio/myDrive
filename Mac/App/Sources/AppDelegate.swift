@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         setupNotifications()
         UNUserNotificationCenter.current().delegate = self
         appState.onSyncFolderOffersChanged = { [weak self] added in self?.showSyncFolderNotification(for: added) }
+        appState.iroh.onIrohPairRequestsChanged = { [weak self] in self?.updateIrohPairingNotification() }
         networkMonitor.pathUpdateHandler = { _ in
             Task { @MainActor in SmbMonitor.shared.checkNow("network") }
         }
@@ -207,6 +208,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private func updateStatusTooltip() {
         if let button = statusItem?.button {
             Self.setStatusTooltip(button, attentionCount: appState.attentionCount, folderOffers: appState.syncFolderOffers.count)
+            if appState.iroh.irohPairRequests.contains(where: \.incoming) {
+                button.toolTip = (button.toolTip ?? "myDrive") + " \u{00B7} Iroh pairing request"
+            }
         }
     }
 
@@ -453,13 +457,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         }
     }
 
+    nonisolated private static let pairingNoticeID = "mydrive-iroh-pairing"
+
+    private var shownPairRequestIDs = Set<String>()
+
+    private func updateIrohPairingNotification() {
+        let requests = appState.iroh.irohPairRequests.filter(\.incoming)
+        let ids = Set(requests.map(\.id))
+        let hasNewRequest = !ids.subtracting(shownPairRequestIDs).isEmpty
+        shownPairRequestIDs = ids
+        updateStatusTooltip()
+        let center = UNUserNotificationCenter.current()
+        if ids.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: [Self.pairingNoticeID])
+            center.removeDeliveredNotifications(withIdentifiers: [Self.pairingNoticeID])
+            return
+        }
+        guard hasNewRequest, !isReviewingIrohRequests else { return }
+        Task {
+            let settings = await center.notificationSettings()
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional,
+                  shownPairRequestIDs == ids, !isReviewingIrohRequests else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Iroh pairing request"
+            content.body = "Review in myDrive."
+            try? await center.add(UNNotificationRequest(identifier: Self.pairingNoticeID, content: content, trigger: nil))
+        }
+    }
+
+    private var isReviewingIrohRequests: Bool {
+        appState.view == .iroh && (popover.isShown || visibleFullWindow != nil)
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.notification.request.identifier == syncFolderNoticeID else { return }
-        await MainActor.run { self.showPopover(view: .sync) }
+        switch response.notification.request.identifier {
+        case syncFolderNoticeID: await MainActor.run { self.showPopover(view: .sync) }
+        case Self.pairingNoticeID: await MainActor.run { self.showPopover(view: .iroh) }
+        default: break
+        }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        if notification.request.identifier == Self.pairingNoticeID {
+            return await MainActor.run { self.isReviewingIrohRequests ? [] : [.banner, .list] }
+        }
         guard notification.request.identifier == syncFolderNoticeID else { return [] }
         return await MainActor.run { self.isReviewingSyncOffers ? [] : [.banner, .list] }
     }

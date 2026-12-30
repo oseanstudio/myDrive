@@ -146,6 +146,7 @@ public sealed partial class MainWindow
                 var approved=session.Policy.BlipAutoOpenAccount.Equals(freshSnapshot.Status.UserId,StringComparison.OrdinalIgnoreCase)?session.Policy.BlipAutoOpenPeers.Concat(session.Policy.BlipAutoReceivePeers).Concat(session.Policy.BlipAutoClipboardPeers):Array.Empty<string>();
                 session.Snapshot=session.IsIroh ? freshSnapshot : freshSnapshot with {Devices=SenderCatalog.Merge(freshSnapshot.Status,freshSnapshot.Devices,freshSnapshot.Transfers,approved)};
                 var snapshot=session.Snapshot;
+                if (session.IsIroh) DispatcherQueue.TryEnqueue(NotifyIrohPairRequests);
                 var notices=session.Notices.Update(snapshot.Status,snapshot.Transfers);
                 if (notices.Count > 0 || Volatile.Read(ref incomingBlipTransfer) != null) DispatcherQueue.TryEnqueue(()=>{
                     foreach(var transfer in notices)UpdateIncomingBlip(transfer,true,session);
@@ -231,6 +232,7 @@ public sealed partial class MainWindow
                 string signature = System.Text.Json.JsonSerializer.Serialize(new {
                     running = BlipRunning, session.Failure, status = snapshot?.Status, devices = snapshot?.Devices, people = snapshot?.People,
                     nearby = session.IsIroh ? iroh.Nearby : null,
+                    pairing = session.IsIroh ? iroh.PairRequests : null,
                     transfers = snapshot?.Transfers.Where(t => t.IsLive || t.Direction == "Incoming" && t.HasError), blipRelayWaiting, blipRelayQueued, waitingPhoneLinks, standbyWaiting,
                 });
                 DispatcherQueue.TryEnqueue(() =>
@@ -286,6 +288,7 @@ public sealed partial class MainWindow
             if (blipFailure.Length > 0) page.Children.Add(QuickText(blipFailure, 12));
             else if (blipSnapshot == null) page.Children.Add(QuickText("Starting Iroh...", 12));
             else if (blipSnapshot.Devices.Count == 0 && iroh.Nearby.Length == 0) page.Children.Add(QuickText("Add a device to send files and links.", 12));
+            RenderIrohPairRequests();
             RenderBlipRecipients();
             RenderIrohNearby();
             AddLiveBlipTransfers("Incoming");

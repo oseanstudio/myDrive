@@ -110,6 +110,7 @@ public sealed class TrayIcon : IDisposable
     private readonly Action showFull;
     private readonly Action? resume;
     private readonly Action? openFolderOffers;
+    private Action? openBalloon;
     private IntPtr activeIcon,statusIcon;
     internal string AssetName=>iconAsset;
     internal int PixelSize=>iconPixels;
@@ -189,7 +190,7 @@ public sealed class TrayIcon : IDisposable
         if(trayMessage != 0 && message == trayMessage && wp == (IntPtr)1)
         {
             var mouse=lp.ToInt32()&0xffff;
-            if(mouse==0x405)openFolderOffers?.Invoke(); // NIN_BALLOONUSERCLICK
+            if(mouse==0x405)openBalloon?.Invoke(); // NIN_BALLOONUSERCLICK
             if (trayClick.Handle(mouse, Environment.TickCount64)) show();
             if(mouse==0x205){var menu=CreatePopupMenu();AppendMenu(menu,0,(UIntPtr)1,"Quick menu");AppendMenu(menu,0,(UIntPtr)3,"Open full window");AppendMenu(menu,0x800,UIntPtr.Zero,"");AppendMenu(menu,0,(UIntPtr)2,"Quit myDrive");GetCursorPos(out var point);SetForegroundWindow(hwnd);var selected=TrackPopupMenu(menu,0x100|2,point.X,point.Y,0,hwnd,IntPtr.Zero);DestroyMenu(menu);if(selected==1)show();if(selected==3)showFull();if(selected==2)quit();}
             return IntPtr.Zero;
@@ -220,12 +221,16 @@ public sealed class TrayIcon : IDisposable
         if(statusIcon!=IntPtr.Zero)activeIcon=statusIcon;else activeIcon=icon;
         var data=Data();Notify(Modify,ref data);
     }
-    public void ShowFolderOffer(string message)
+    public void ShowFolderOffer(string message) =>
+        ShowBalloon("myDrive: Incoming sync folder", message, openFolderOffers);
+
+    public void ShowBalloon(string title, string message, Action? open)
     {
+        openBalloon = open;
         var data = Data();
         data.Flags = 0x10; // NIF_INFO
         data.InfoFlags = 1; // NIIF_INFO
-        data.Title = "myDrive · Incoming sync folder";
+        data.Title = title;
         data.Info = message.Length <= 255 ? message : message[..252] + "…";
         Notify(Modify, ref data);
     }

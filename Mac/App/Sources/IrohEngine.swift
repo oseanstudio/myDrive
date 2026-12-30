@@ -64,7 +64,7 @@ struct IrohDevicesView: View {
             TextField("Other device name", text: $name)
             HStack {
                 TextField("Other device ID", text: $code)
-                Button("Pair") { apply("pair", ["id": code, "name": name]) }
+                Button("Pair manually") { apply("pair", ["id": code, "name": name]) }
                     .disabled(name.isEmpty || code.isEmpty)
             }
             DisclosureGroup("Relay settings") {
@@ -125,6 +125,69 @@ struct IrohNearbyDevice: Identifiable, Equatable {
     }
 }
 
+struct IrohPairRequest: Identifiable, Equatable {
+    let requestID: String
+    let peer: String
+    let name: String
+    let incoming: Bool
+    let status: String
+
+    init?(_ raw: JSON) {
+        requestID = raw.str("id")
+        peer = raw.str("peer")
+        name = raw.str("name")
+        incoming = raw.str("direction") == "Incoming"
+        status = raw.str("status")
+        guard !requestID.isEmpty, BlipPolicy.exactPeer(peer), !name.isEmpty else { return nil }
+    }
+
+    var id: String { (incoming ? "in:" : "out:") + peer + ":" + requestID }
+    var deviceID: String { peer.filter { $0 != "-" && $0 != ":" } }
+    var detail: String {
+        if incoming { return "Verify Iroh ID ending in " + deviceID.suffix(6) }
+        switch status {
+        case "Pending": return "Waiting for approval"
+        case "Declined": return "Request declined"
+        case "Cancelling": return "Cancelling request"
+        default: return "Sending when device is reachable"
+        }
+    }
+}
+
+struct IrohPairRequestsView: View {
+    @ObservedObject var receiver: BlipReceiver
+    @State private var working = Set<String>()
+
+    var body: some View {
+        if !receiver.irohPairRequests.isEmpty {
+            Text("Pairing requests").font(.caption).fontWeight(.semibold)
+            ForEach(receiver.irohPairRequests) { request in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(request.name).lineLimit(1).help(request.deviceID)
+                    Text(request.detail).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        if request.incoming {
+                            Button("Decline") { respond(request, "decline") }
+                            Button("Accept") { respond(request, "accept") }
+                        } else if request.status != "Cancelling" {
+                            Button(request.status == "Declined" ? "Dismiss" : "Cancel") { respond(request, "cancel") }
+                        }
+                    }.controlSize(.small).disabled(working.contains(request.id))
+                }
+            }
+        }
+    }
+
+    private func respond(_ request: IrohPairRequest, _ action: String) {
+        guard working.insert(request.id).inserted else { return }
+        Task {
+            defer { working.remove(request.id) }
+            do { try await receiver.answerIrohPair(request, action) }
+            catch { receiver.problem = error.localizedDescription }
+        }
+    }
+}
+
 struct IrohPairTarget {
     let id: String
     let name: String
@@ -136,9 +199,11 @@ struct IrohNearbyView: View {
     let onPair: (String, String) -> Void
 
     var body: some View {
-        if !receiver.irohNearby.isEmpty {
+        let queued = Set(receiver.irohPairRequests.filter { !$0.incoming }.map(\.deviceID))
+        let devices = receiver.irohNearby.filter { !queued.contains($0.id) }
+        if !devices.isEmpty {
             Text("Nearby").font(.caption).fontWeight(.semibold)
-            ForEach(receiver.irohNearby) { device in
+            ForEach(devices) { device in
                 HStack {
                     Text(device.name).lineLimit(1)
                     Text(device.network).font(.caption).foregroundStyle(.secondary)

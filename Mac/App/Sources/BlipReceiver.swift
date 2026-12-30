@@ -49,6 +49,8 @@ struct BlipQueuedSend: Codable, Identifiable {
     @Published private(set) var irohUsername = ""
     @Published private(set) var irohUsernameName = ""
     @Published private(set) var irohNearby: [IrohNearbyDevice] = []
+    @Published private(set) var irohPairRequests: [IrohPairRequest] = []
+    var onIrohPairRequestsChanged: (() -> Void)?
     @Published private(set) var irohHost = false
     @Published private(set) var irohRelays: [String] = []
     func clearIrohTrust(_ peer: BlipPeer) {
@@ -601,6 +603,36 @@ struct BlipQueuedSend: Codable, Identifiable {
         guard iroh, connected, owner == selfPeer else { throw CoreError(message: "Iroh device changed.") }
         let reply = try await client.request("pair", ["id": id, "name": name, "owner": owner])
         guard owner == selfPeer else { throw CoreError(message: "Iroh device changed.") }
+        try applyIrohPair(reply)
+    }
+
+    func requestIrohPair(id: String, name: String, owner: String) async throws {
+        guard iroh, connected, owner == selfPeer else { throw CoreError(message: "Iroh device changed.") }
+        let reply = try await client.request("pair.request", ["id": id, "name": name, "owner": owner])
+        guard owner == selfPeer else { throw CoreError(message: "Iroh device changed.") }
+        irohRosterRevision += 1
+        updateIrohPairRequests(reply)
+        sendMessage = reply.bool("paired") ? "Already paired with " + name + "." : nil
+    }
+
+    func answerIrohPair(_ request: IrohPairRequest, _ action: String) async throws {
+        guard iroh, connected else { throw CoreError(message: "Iroh is unavailable.") }
+        let owner = selfPeer
+        let reply = try await client.request("pair." + action, ["id": request.requestID, "peer": request.peer, "owner": owner])
+        guard owner == selfPeer else { throw CoreError(message: "Iroh device changed.") }
+        irohRosterRevision += 1
+        updateIrohPairRequests(reply)
+        if action == "accept" { try applyIrohPair(reply, approvedRequest: true) }
+    }
+
+    private func updateIrohPairRequests(_ reply: JSON) {
+        let requests = reply.array("pair_requests").compactMap { ($0 as? JSON).flatMap(IrohPairRequest.init) }
+        guard requests != irohPairRequests else { return }
+        irohPairRequests = requests
+        onIrohPairRequestsChanged?()
+    }
+
+    private func applyIrohPair(_ reply: JSON, approvedRequest: Bool = false) throws {
         let row = try JSONDecoder().decode(BlipPeer.self,
             from: JSONSerialization.data(withJSONObject: reply.dict("device")))
         // A poll that started before the save must not restore the old roster.
@@ -613,7 +645,7 @@ struct BlipQueuedSend: Codable, Identifiable {
         }
         let deviceID = row.peer.filter { $0 != "-" && $0 != ":" }
         irohNearby.removeAll { $0.id == deviceID }
-        sendMessage = row.online == true ? "Paired with " + row.name + "." :
+        sendMessage = approvedRequest || row.online == true ? "Paired with " + row.name + "." :
             "Paired with " + row.name + " here. Both devices need to pair."
     }
 
@@ -668,7 +700,10 @@ struct BlipQueuedSend: Codable, Identifiable {
                 let publishedName = value.str("username_name")
                 if irohUsernameName != publishedName { irohUsernameName = publishedName }
                 let nearby = value.array("nearby").compactMap { ($0 as? JSON).flatMap(IrohNearbyDevice.init) }
-                if rosterRevision == irohRosterRevision, irohNearby != nearby { irohNearby = nearby }
+                if rosterRevision == irohRosterRevision {
+                    if irohNearby != nearby { irohNearby = nearby }
+                    updateIrohPairRequests(value)
+                }
                 let id = status.str("iroh_id")
                 if irohID != id { irohID = id }
                 let recovery = value["recovery_count"] as? Int ?? 0

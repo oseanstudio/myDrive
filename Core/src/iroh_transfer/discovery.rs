@@ -111,7 +111,7 @@ fn endpoint_port(node: &Node) -> Option<u16> {
         .map(SocketAddr::port)
 }
 
-fn device_name() -> String {
+pub(super) fn device_name() -> String {
     let name = std::env::var("MYDRIVE_DEVICE_NAME")
         .ok()
         .or_else(|| std::env::var("COMPUTERNAME").ok())

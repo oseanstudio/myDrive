@@ -111,6 +111,11 @@ impl Node {
                 tokio::spawn(async move {
                     let _slot = slot;
                     if let Ok(Ok(c)) = timeout(Duration::from_secs(10), incoming).await {
+                        #[cfg(feature = "desktop-discovery")]
+                        if c.alpn() == super::pairing::ALPN {
+                            let _ = timeout(Duration::from_secs(8), node.receive_pairing(c)).await;
+                            return;
+                        }
                         let _ = node.receive(c).await;
                     }
                 });
@@ -123,6 +128,8 @@ impl Node {
                 {
                     let mut s = n.state.lock().await;
                     s.dispatcher_started = true;
+                    #[cfg(feature = "desktop-discovery")]
+                    n.dispatch_pairing_requests(&mut s);
                     if Instant::now() >= next {
                         next = Instant::now() + Duration::from_secs(20);
                         for id in s.settings.peers.keys().cloned() {

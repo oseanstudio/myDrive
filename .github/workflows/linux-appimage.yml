@@ -43,6 +43,7 @@ jobs:
         run: |
           cargo test --release --locked --manifest-path Mobile/Iroh/Cargo.toml
           python3 -B tests/iroh-approval.py "$CARGO_TARGET_DIR/release/mydrive-core" --budget-ms 750
+          python3 -B tests/iroh-pairing.py "$CARGO_TARGET_DIR/release/mydrive-core"
           python3 -B tests/iroh-handoff.py "$CARGO_TARGET_DIR/release/mydrive-core" --failover --budget 9
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -235,6 +235,9 @@ class MyDrive(Gtk.Application):
         open_offers = Gio.SimpleAction.new("sync-offers", None)
         open_offers.connect("activate", lambda *_: self.open_sync_offers())
         self.add_action(open_offers)
+        pairing = Gio.SimpleAction.new("iroh-pairing", None)
+        pairing.connect("activate", lambda *_: self.show_iroh_pairing())
+        self.add_action(pairing)
         self.storage_view = StorageView(self, self.pages["SMB Drives"])
         self.cloud_view = CloudView(self, self.pages["Cloud Drives"])
         if not self.fixture:
@@ -946,6 +949,10 @@ class MyDrive(Gtk.Application):
                 self.render_sync()
 
         self.work("sync", "Check incoming folders", lambda: self.sync.request("pending_folders"), updated, quiet=True)
+
+    def show_iroh_pairing(self):
+        self.activate()
+        self.stack.set_visible_child_name("Iroh")
 
     def open_sync_offers(self):
         self.offers_expanded = True

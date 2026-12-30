@@ -53,13 +53,13 @@ struct BlipView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { pairTarget = nil }
-                Button(pairing ? "Pairing…" : "Pair") {
+                Button(pairing ? "Sending…" : "Send request") {
                     pairing = true
                     pairError = ""
                     Task {
                         defer { pairing = false }
                         do {
-                            try await receiver.pairIrohDevice(id: device.id, name: device.name, owner: device.owner)
+                            try await receiver.requestIrohPair(id: device.id, name: device.name, owner: device.owner)
                             pairTarget = nil
                             panel = nil
                             query = ""
@@ -97,6 +97,7 @@ struct BlipView: View {
                     Text(message).font(.system(size: 11)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if receiver.connected { IrohPairRequestsView(receiver: receiver) }
                 if panel == .add || panel == .username {
                     IrohUsernamesView(receiver: receiver, managing: panel == .username, onPair: choosePair)
                     if panel == .add {
@@ -104,7 +105,7 @@ struct BlipView: View {
                     }
                 } else if panel == .manage {
                     IrohDevicesView(receiver: receiver)
-                } else if receiver.connected && receiver.recipients.isEmpty && receiver.irohNearby.isEmpty {
+                } else if receiver.connected && receiver.recipients.isEmpty && receiver.irohNearby.isEmpty && receiver.irohPairRequests.isEmpty {
                     Text("Add a device to send files and links.").font(.caption).foregroundStyle(.secondary)
                 }
             }

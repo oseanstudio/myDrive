@@ -3,6 +3,8 @@
 //! fields of the existing native card model, losslessly encoding all 32 bytes.
 #[cfg(feature = "desktop-discovery")]
 mod discovery;
+#[cfg(feature = "desktop-discovery")]
+mod pairing;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -179,6 +181,9 @@ struct Settings {
     username: Option<String>,
     #[serde(default)]
     username_name: Option<String>,
+    #[cfg(feature = "desktop-discovery")]
+    #[serde(default)]
+    pairing: pairing::Requests,
 }
 struct State {
     settings: Settings,
@@ -187,6 +192,10 @@ struct State {
     active: HashSet<String>,
     dispatcher_started: bool,
     seen: HashMap<String, Instant>,
+    #[cfg(feature = "desktop-discovery")]
+    pairing_active: HashSet<String>,
+    #[cfg(feature = "desktop-discovery")]
+    pairing_next: HashMap<String, Instant>,
 }
 #[derive(Clone)]
 pub(crate) struct Node {
@@ -200,6 +209,8 @@ pub(crate) struct Node {
     waiting: Arc<tokio::sync::Semaphore>,
     #[cfg(feature = "desktop-discovery")]
     nearby: discovery::Nearby,
+    #[cfg(feature = "desktop-discovery")]
+    pair_name: String,
 }
 impl Node {
     pub(crate) async fn close(&self) {
@@ -275,7 +286,11 @@ impl Node {
         }
         let ep = Endpoint::builder(presets::N0)
             .secret_key(key.clone())
-            .alpns(vec![ALPN.to_vec()])
+            .alpns(vec![
+                ALPN.to_vec(),
+                #[cfg(feature = "desktop-discovery")]
+                pairing::ALPN.to_vec(),
+            ])
             .bind()
             .await
             .map_err(|e| anyhow!("{e}"))?;
@@ -287,6 +302,10 @@ impl Node {
             active: HashSet::new(),
             dispatcher_started: false,
             seen: HashMap::new(),
+            #[cfg(feature = "desktop-discovery")]
+            pairing_active: HashSet::new(),
+            #[cfg(feature = "desktop-discovery")]
+            pairing_next: HashMap::new(),
         };
         Ok((
             Self {
@@ -300,6 +319,8 @@ impl Node {
                 waiting: Arc::new(tokio::sync::Semaphore::new(12)),
                 #[cfg(feature = "desktop-discovery")]
                 nearby: discovery::Nearby::default(),
+                #[cfg(feature = "desktop-discovery")]
+                pair_name: discovery::device_name(),
             },
             lock,
         ))
@@ -345,6 +366,13 @@ impl Node {
             let action = action.to_owned();
             return self.usernames(&action, q).await;
         }
+        #[cfg(feature = "desktop-discovery")]
+        if matches!(
+            action,
+            "pair.request" | "pair.accept" | "pair.decline" | "pair.cancel"
+        ) {
+            return self.pairing_command(action, &q).await;
+        }
         let mut s = self.state.lock().await;
         match action {
             "activity" => {
@@ -371,6 +399,10 @@ impl Node {
                 let nearby = self.nearby.devices(&s.settings.peers);
                 #[cfg(not(feature = "desktop-discovery"))]
                 let nearby: Vec<Value> = Vec::new();
+                #[cfg(feature = "desktop-discovery")]
+                let pair_requests = s.settings.pairing.view();
+                #[cfg(not(feature = "desktop-discovery"))]
+                let pair_requests: Vec<Value> = Vec::new();
                 let (user, device) = self.me.split_once(':').unwrap();
                 let mut devices = Vec::new();
                 for (id, name) in &s.settings.peers {
@@ -397,7 +429,7 @@ impl Node {
                         "receive_policy_verified":true,"desktop_session":false,
                         "registration":"REGISTERED","iroh_id":self.ep.id().to_string()
                     },
-                    "devices":devices,"nearby":nearby,"people":[],"transfers":transfers,
+                    "devices":devices,"nearby":nearby,"pair_requests":pair_requests,"people":[],"transfers":transfers,
                     "relays":s.settings.relays,"host":s.settings.host,"username":s.settings.username,
                     "username_name":s.settings.username_name,
                     "holding":s.jobs.values().filter(|j|j.role==Role::Relay && !j.done()).count(),
@@ -426,12 +458,16 @@ impl Node {
                         );
                         ensure!(config.peers.len() < 128 || config.peers.contains_key(&id));
                         config.peers.insert(id.clone(), name.into());
+                        #[cfg(feature = "desktop-discovery")]
+                        config.pairing.forget(&id);
                         paired = Some(id);
                     } else {
                         ensure!(config.peers.contains_key(&id), "Pair this device first");
                         config.relays.retain(|p| p != &id);
                         if action == "forget" {
                             config.peers.remove(&id);
+                            #[cfg(feature = "desktop-discovery")]
+                            config.pairing.forget(&id);
                             s.seen.remove(&id);
                         } else if q["enabled"] == true {
                             config.relays.push(id);

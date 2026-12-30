@@ -434,6 +434,8 @@ class TransferView:
                             transfer["item_names"] = previous.get("item_names", [])
             elif self.current_incoming:
                 self.dismiss_incoming(self.current_incoming["transfer_id"])
+            if self.is_iroh and not self.app.fixture:
+                self.notify_pairing_requests(snapshot)
             if snapshot != self.snapshot or self.error:
                 self.snapshot, self.error = snapshot, ""
                 self.needs_render = True
@@ -482,7 +484,7 @@ class TransferView:
                 return
             group.set_sensitive(False)
             query = published if action in ("hide", "allow", "revoke") else handle.get_text()
-            verb = action if action == "pair" else "username." + action
+            verb = "pair.request" if action == "pair" else "username." + action
             device_name = device["name"] if device else name.get_text()
             fields = {"owner": owner, "handle": query, "name": device_name,
                       "id": device["iroh_id"] if device else ""}
@@ -501,7 +503,7 @@ class TransferView:
                     empty = "Only this device is published." if reply.get("published_here") else "No devices found."
                     status.set_text("" if reply["devices"] else empty)
                 elif action == "pair":
-                    status.set_text("Paired.")
+                    status.set_text("Already paired." if reply.get("paired") else "Pairing request queued.")
                 elif action == "publish":
                     published = reply["handle"]
                     handle.set_text("@" + published)
@@ -558,8 +560,56 @@ class TransferView:
         dialog.connect("response", lambda *_: dialog.close())
         self.app.present_dialog(dialog)
 
+    def notify_pairing_requests(self, snapshot):
+        incoming = {r["id"] for r in snapshot.get("pair_requests", []) if r["direction"] == "Incoming"}
+        previous = {r["id"] for r in self.snapshot.get("pair_requests", []) if r["direction"] == "Incoming"}
+        if not incoming:
+            if previous:
+                self.app.withdraw_notification("iroh-pairing")
+        elif incoming - previous and (not self.app.main_window_visible() or self.app.stack.get_visible_child_name() != self.tab):
+            note = Gio.Notification.new("Iroh pairing request")
+            note.set_body("Review the request in myDrive.")
+            note.set_default_action("app.iroh-pairing")
+            self.app.send_notification("iroh-pairing", note)
+
+    def render_pairing_requests(self, owner):
+        requests = self.snapshot.get("pair_requests", [])
+        if not requests:
+            return
+        self.page.append(label("Pairing requests", "heading"))
+        for request in requests:
+            incoming = request["direction"] == "Incoming"
+            if incoming:
+                detail = "Verify Iroh ID ending in " + request["peer"][-6:]
+                actions = [("Decline", "decline"), ("Accept", "accept")]
+            else:
+                state = request["status"]
+                detail = {"Pending": "Waiting for approval", "Declined": "Request declined",
+                          "Cancelling": "Cancelling request"}.get(state, "Sending when device is reachable")
+                actions = [] if state == "Cancelling" else [("Dismiss" if state == "Declined" else "Cancel", "cancel")]
+            item = row(request["name"], detail)
+            item.set_tooltip_text(request["peer"].replace(":", "").replace("-", ""))
+
+            def respond(action, request=request, item=item):
+                item.set_sensitive(False)
+
+                def failed(error):
+                    item.set_sensitive(True)
+                    self.app.announce(error)
+
+                self.app.work(self.lane, "Pairing request",
+                              lambda: self.blip.iroh_request("pair." + action, owner=owner,
+                                                            id=request["id"], peer=request["peer"]),
+                              lambda _: self.refresh(False), queue=True, on_error=failed)
+
+            for caption, action in actions:
+                item.append(button(caption, lambda action=action, respond=respond: respond(action)))
+            self.page.append(item)
+
     def render_nearby(self, owner):
-        nearby = self.snapshot.get("nearby") or []
+        queued = {r["peer"].replace(":", "").replace("-", "") for r in self.snapshot.get("pair_requests", [])
+                  if r["direction"] == "Outgoing"}
+        nearby = [d for d in self.snapshot.get("nearby", []) if d["id"] not in queued]
         if not nearby:
             return
         self.page.append(label("Nearby", "heading"))
@@ -568,9 +618,9 @@ class TransferView:
                 self.app.confirm(
                     "Pair with " + device["name"],
                     "Verify ID ending in " + device["id"][-6:] + " on the other device.",
-                    "Pair",
-                    lambda: self.app.work(self.lane, "Pair device",
-                                          lambda: self.blip.iroh_request("pair", owner=owner, id=device["id"], name=device["name"]),
+                    "Send request",
+                    lambda: self.app.work(self.lane, "Pairing request",
+                                          lambda: self.blip.iroh_request("pair.request", owner=owner, id=device["id"], name=device["name"]),
                                           lambda _: self.refresh(False), queue=True))
             self.page.append(row(device["name"], device["network"], button("Pair", pair)))
 
@@ -613,7 +663,7 @@ class TransferView:
                         save_settings("blip-permissions.json", rules)
             self.app.work(self.lane, "Update Iroh devices", update, lambda _: self.refresh(False), queue=True)
         self.app.dialog("Iroh devices", "Save", [
-            label("Exchange and verify IDs on both devices."), code, name, key, host,
+            label("For manual pairing, verify IDs on both devices."), code, name, key, host,
             Gtk.Label(label="Trusted relays can read stored files. Pair all three devices and trust the same relay at both ends. Relays are tried in the order enabled.", wrap=True, max_width_chars=40),
             self.app.scrolled_list(group, height=170)], apply)
 
@@ -681,6 +731,7 @@ class TransferView:
         if focused and identity:
             self.recipient_entry.grab_focus()
         if self.is_iroh and identity:
+            self.render_pairing_requests(identity)
             self.render_nearby(identity)
         incoming = [transfer for transfer in self.snapshot.get("transfers", [])
                     if transfer.get("direction") == "Incoming" and not transfer.get("dismissed") and not packet(transfer)]
