@@ -406,6 +406,7 @@ impl Node {
             }
             "pair" | "forget" | "relay" | "host" => {
                 let mut config = s.settings.clone();
+                let mut paired = None;
                 if action == "host" {
                     config.host = q["enabled"].as_bool().context("Choose a relay setting")?;
                 } else {
@@ -424,7 +425,8 @@ impl Node {
                             "Enter a device name"
                         );
                         ensure!(config.peers.len() < 128 || config.peers.contains_key(&id));
-                        config.peers.insert(id, name.into());
+                        config.peers.insert(id.clone(), name.into());
+                        paired = Some(id);
                     } else {
                         ensure!(config.peers.contains_key(&id), "Pair this device first");
                         config.relays.retain(|p| p != &id);
@@ -456,6 +458,19 @@ impl Node {
                 save(&self.root.join("peers"), &config)?;
                 s.settings = config;
                 self.changes.send_replace(());
+                if let Some(id) = paired {
+                    if s.dispatcher_started {
+                        self.probe_peer(id.clone());
+                    }
+                    let online = s
+                        .seen
+                        .get(&id)
+                        .is_some_and(|seen| seen.elapsed().as_secs() < 35);
+                    return Ok(json!({"ok":true, "device":{
+                        "peer":id, "name":s.settings.peers[&id], "kind":"Desktop", "name_known":true,
+                        "history":false, "online":online, "can_relay":false
+                    }}));
+                }
                 Ok(json!({"ok":true}))
             }
             "send" => {

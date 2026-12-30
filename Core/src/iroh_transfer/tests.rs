@@ -163,8 +163,12 @@ async fn pairing_privileges_and_identity_survive_restart() -> Result<()> {
         entries: vec![entry("x", false)],
     };
     for key in [sender, relay] {
-        node.command(json!({"action":"pair","id":key.to_string(),"name":"Test"}))
+        let saved = node
+            .command(json!({"action":"pair","id":key.to_string(),"name":"Test"}))
             .await?;
+        assert_eq!(saved["device"]["peer"], peer(key));
+        assert_eq!(saved["device"]["name"], "Test");
+        assert_eq!(saved["device"]["online"], false);
     }
     let allowed =
         |s: &Settings, m: &Manifest, remote: EndpointId| node.incoming_allowed(s, m, &peer(remote));

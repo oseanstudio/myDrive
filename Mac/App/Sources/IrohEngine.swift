@@ -96,11 +96,17 @@ struct IrohDevicesView: View {
             defer { saving = false }
             do {
                 guard receiver.iroh else { return }
-                _ = try await receiver.client.request(command, body)
-                if let peer { receiver.clearIrohTrust(peer) }
-                if command == "pair" { name = ""; code = "" }
-                error = ""
-                await receiver.refresh()
+                if command == "pair" {
+                    try await receiver.pairIrohDevice(id: code, name: name, owner: receiver.recipientOwner)
+                    name = ""
+                    code = ""
+                    error = ""
+                } else {
+                    _ = try await receiver.client.request(command, body)
+                    if let peer { receiver.clearIrohTrust(peer) }
+                    error = ""
+                    await receiver.refresh()
+                }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -119,10 +125,15 @@ struct IrohNearbyDevice: Identifiable, Equatable {
     }
 }
 
+struct IrohPairTarget {
+    let id: String
+    let name: String
+    let owner: String
+}
+
 struct IrohNearbyView: View {
     @ObservedObject var receiver: BlipReceiver
-    @State private var selection: IrohNearbyDevice?
-    @State private var error = ""
+    let onPair: (String, String) -> Void
 
     var body: some View {
         if !receiver.irohNearby.isEmpty {
@@ -132,33 +143,18 @@ struct IrohNearbyView: View {
                     Text(device.name).lineLimit(1)
                     Text(device.network).font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Pair") { selection = device }.controlSize(.small)
+                    Button("Pair") { onPair(device.id, device.name) }.controlSize(.small)
                         .accessibilityLabel("Pair " + device.name)
                 }
             }
-            .confirmationDialog("Pair with " + (selection?.name ?? ""), isPresented: Binding(
-                get: { selection != nil }, set: { if !$0 { selection = nil } }), titleVisibility: .visible,
-                presenting: selection) { device in
-                    Button("Pair " + device.name) {
-                        let owner = receiver.recipientOwner
-                        Task {
-                            do {
-                                _ = try await receiver.client.request("pair", ["owner": owner, "id": device.id, "name": device.name])
-                                await receiver.refresh()
-                            } catch { self.error = error.localizedDescription }
-                        }
-                    }
-                } message: { device in
-                    Text("Verify ID ending in " + device.id.suffix(6) + " on the other device.")
-                }
         }
-        if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
     }
 }
 
 struct IrohUsernamesView: View {
     @ObservedObject var receiver: BlipReceiver
     let managing: Bool
+    let onPair: (String, String) -> Void
     @State private var handle = ""
     @State private var label = Host.current().localizedName ?? "Mac"
     @State private var results: [BlipPeer] = []
@@ -173,7 +169,7 @@ struct IrohUsernamesView: View {
             }
             if !status.isEmpty { Text(status).font(.caption).fixedSize(horizontal: false, vertical: true) }
             ForEach(results) { device in
-                Button("Pair \(device.name) \u{00B7} \(device.peer.suffix(6))") { change("pair", id: device.peer, name: device.name) }
+                Button("Pair \(device.name) \u{00B7} \(device.peer.suffix(6))") { onPair(device.peer, device.name) }
             }
             TextField("Device name", text: $label)
             HStack {
@@ -216,7 +212,7 @@ struct IrohUsernamesView: View {
             defer { busy = false }
             do {
                 guard receiver.iroh, receiver.recipientOwner == owner else { return }
-                let reply = try await receiver.client.request(action == "pair" ? action : "username." + action,
+                let reply = try await receiver.client.request("username." + action,
                     ["handle": query, "id": id, "name": name, "owner": owner])
                 switch action {
                 case "lookup":
@@ -225,7 +221,6 @@ struct IrohUsernamesView: View {
                         return BlipPeer(peer: entry.str("id"), name: entry.str("name"))
                     }
                     status = results.isEmpty ? (reply.bool("published_here") ? "Only this device is published." : "No devices found.") : ""
-                case "pair": status = "Paired \(name)."
                 case "publish":
                     handle = "@" + reply.str("handle")
                     label = reply.str("name")

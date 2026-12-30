@@ -128,6 +128,7 @@ struct BlipQueuedSend: Codable, Identifiable {
     private var hostStartedAt = Date.distantPast
     private var selfPeer = ""
     private var connectedPeers = Set<String>()
+    private var irohRosterRevision = 0
     private var relayReceived: [String: BlipTransfer] = [:]
     private var relaySession = ""
     private var relayTransportState = ""
@@ -596,10 +597,31 @@ struct BlipQueuedSend: Codable, Identifiable {
         if enabled && activity == nil {activity=ProcessInfo.processInfo.beginActivity(options:.userInitiatedAllowingIdleSystemSleep,reason:"Watch for incoming Blip transfers")}
         if !enabled,let activity {ProcessInfo.processInfo.endActivity(activity);self.activity=nil}
     }
+    func pairIrohDevice(id: String, name: String, owner: String) async throws {
+        guard iroh, connected, owner == selfPeer else { throw CoreError(message: "Iroh device changed.") }
+        let reply = try await client.request("pair", ["id": id, "name": name, "owner": owner])
+        guard owner == selfPeer else { throw CoreError(message: "Iroh device changed.") }
+        let row = try JSONDecoder().decode(BlipPeer.self,
+            from: JSONSerialization.data(withJSONObject: reply.dict("device")))
+        // A poll that started before the save must not restore the old roster.
+        irohRosterRevision += 1
+        connectedPeers.insert(row.peer)
+        if let index = peers.firstIndex(where: { $0.peer == row.peer }) {
+            peers[index] = row
+        } else {
+            peers.append(row)
+        }
+        let deviceID = row.peer.filter { $0 != "-" && $0 != ":" }
+        irohNearby.removeAll { $0.id == deviceID }
+        sendMessage = row.online == true ? "Paired with " + row.name + "." :
+            "Paired with " + row.name + " here. Both devices need to pair."
+    }
+
     func refresh() async { await refresh(invitationsOnly: false) }
     private func refresh(invitationsOnly: Bool) async {
         guard !refreshing else { return }; refreshing = true; defer { refreshing = false }
         ensureBackground()
+        let rosterRevision = irohRosterRevision
         let value: JSON
         do {
             value = try await client.poll(checkHandoff: relayEnabled && standbyProcess?.isRunning == true)
@@ -646,7 +668,7 @@ struct BlipQueuedSend: Codable, Identifiable {
                 let publishedName = value.str("username_name")
                 if irohUsernameName != publishedName { irohUsernameName = publishedName }
                 let nearby = value.array("nearby").compactMap { ($0 as? JSON).flatMap(IrohNearbyDevice.init) }
-                if irohNearby != nearby { irohNearby = nearby }
+                if rosterRevision == irohRosterRevision, irohNearby != nearby { irohNearby = nearby }
                 let id = status.str("iroh_id")
                 if irohID != id { irohID = id }
                 let recovery = value["recovery_count"] as? Int ?? 0
@@ -733,9 +755,11 @@ struct BlipQueuedSend: Codable, Identifiable {
             let incomingPeers=try JSONDecoder().decode([BlipPeer].self, from: JSONSerialization.data(withJSONObject:value.array("devices")))
             let nextPeople = try JSONDecoder().decode([BlipPeer].self, from: JSONSerialization.data(withJSONObject:value.array("people")))
             if people != nextPeople { people = nextPeople }
-            connectedPeers = Set(incomingPeers.filter { $0.history != true }.map(\.peer))
-            let nextPeers = iroh ? incomingPeers : try contacts?.merge(account:account,selfPeer:identity,peers:incomingPeers,transfers:transfers,approved:policy.account.lowercased()==account.lowercased() ? policy.peers.union(policy.files).union(policy.clipboard) : []) ?? incomingPeers
-            if peers != nextPeers { peers = nextPeers }
+            if !iroh || rosterRevision == irohRosterRevision {
+                connectedPeers = Set(incomingPeers.filter { $0.history != true }.map(\.peer))
+                let nextPeers = iroh ? incomingPeers : try contacts?.merge(account:account,selfPeer:identity,peers:incomingPeers,transfers:transfers,approved:policy.account.lowercased()==account.lowercased() ? policy.peers.union(policy.files).union(policy.clipboard) : []) ?? incomingPeers
+                if peers != nextPeers { peers = nextPeers }
+            }
             if recentOwner != identity {
                 recentOwner = identity
                 recentRecipients = []

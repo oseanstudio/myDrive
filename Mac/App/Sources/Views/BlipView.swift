@@ -3,16 +3,74 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BlipView: View {
+    @EnvironmentObject private var app: AppState
     @ObservedObject var receiver: BlipReceiver
     var incomingNoticeID: String? = nil
     private enum DevicePanel { case add, manage, username }
     @State private var panel: DevicePanel?
+    @State private var pairTarget: IrohPairTarget?
+    @State private var pairing = false
+    @State private var pairError = ""
     @State private var query = ""
     @State private var dropPeer: String?
     @State private var permissionSender: String?
 
     var body: some View {
-        recipientsView.onChange(of: receiver.recipientOwner) { permissionSender = nil }
+        VStack(spacing: 0) {
+            recipientsView
+                .frame(height: pairTarget == nil ? nil : 0)
+                .clipped()
+                .opacity(pairTarget == nil ? 1 : 0)
+                .disabled(pairTarget != nil)
+                .accessibilityHidden(pairTarget != nil)
+            if let target = pairTarget { pairConfirmation(target) }
+        }
+        .onChange(of: app.popoverVisible) { _, visible in
+            if !visible && !pairing { pairTarget = nil }
+        }
+        .onChange(of: receiver.recipientOwner) {
+            permissionSender = nil
+            pairTarget = nil
+            pairError = ""
+        }
+    }
+
+    private func choosePair(id: String, name: String) {
+        guard !pairing, receiver.connected else { return }
+        pairError = ""
+        pairTarget = IrohPairTarget(id: id, name: name, owner: receiver.recipientOwner)
+    }
+
+    private func pairConfirmation(_ device: IrohPairTarget) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Pair with " + device.name).font(.system(size: 13, weight: .semibold))
+                .lineLimit(2)
+            Text("Verify that the other device's Iroh ID ends in " + device.id.suffix(6) + ".")
+                .font(.caption)
+            if !pairError.isEmpty {
+                Text(pairError).font(.caption).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { pairTarget = nil }
+                Button(pairing ? "Pairing…" : "Pair") {
+                    pairing = true
+                    pairError = ""
+                    Task {
+                        defer { pairing = false }
+                        do {
+                            try await receiver.pairIrohDevice(id: device.id, name: device.name, owner: device.owner)
+                            pairTarget = nil
+                            panel = nil
+                            query = ""
+                        } catch {
+                            pairError = error.localizedDescription
+                        }
+                    }
+                }
+            }.controlSize(.small).disabled(pairing)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var recipientsView: some View {
@@ -35,8 +93,12 @@ struct BlipView: View {
                         .accessibilityLabel("Device options").help("Device options").disabled(!receiver.connected)
                     }
                 }.controlSize(.small)
+                if let message = receiver.sendMessage {
+                    Text(message).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if panel == .add || panel == .username {
-                    IrohUsernamesView(receiver: receiver, managing: panel == .username)
+                    IrohUsernamesView(receiver: receiver, managing: panel == .username, onPair: choosePair)
                     if panel == .add {
                         Button("Pair by ID instead") { panel = .manage }.buttonStyle(.link)
                     }
@@ -51,7 +113,7 @@ struct BlipView: View {
             }
             if !receiver.iroh || receiver.recipients.count > 5 || !query.isEmpty { searchRow }
             if receiver.connected { recipientPanel }
-            if receiver.iroh && receiver.connected && panel == nil { IrohNearbyView(receiver: receiver) }
+            if receiver.iroh && receiver.connected && panel == nil { IrohNearbyView(receiver: receiver, onPair: choosePair) }
             if !receiver.iroh && receiver.canSetUpBlip {
                 Button("Set up Blip…", action: receiver.setUpBlip).controlSize(.small)
             }
@@ -59,7 +121,7 @@ struct BlipView: View {
                 Button(receiver.registrationCodeSent ? "Enter code…" : "Sign in to Blip…", action: receiver.signIn)
                     .controlSize(.small).disabled(receiver.signingIn)
             }
-            if let message = receiver.sendMessage {
+            if !receiver.iroh, let message = receiver.sendMessage {
                 Text(message).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             if let problem = receiver.problem {

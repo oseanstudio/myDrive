@@ -126,19 +126,7 @@ impl Node {
                     if Instant::now() >= next {
                         next = Instant::now() + Duration::from_secs(20);
                         for id in s.settings.peers.keys().cloned() {
-                            let node = n.clone();
-                            tokio::spawn(async move {
-                                let _ = timeout(Duration::from_secs(8), async {
-                                    let c = node.connect(&id).await?;
-                                    let (mut tx, mut rx) = c.open_bi().await?;
-                                    write(&mut tx, &Request::Ping).await?;
-                                    if matches!(read(&mut rx).await?, Reply::Ready) {
-                                        node.state.lock().await.seen.insert(id, Instant::now());
-                                    }
-                                    Ok::<_, anyhow::Error>(())
-                                })
-                                .await;
-                            });
+                            n.probe_peer(id);
                         }
                     }
                     let ids: Vec<_> = s
@@ -189,6 +177,24 @@ impl Node {
             if !withdrawing && s.jobs[&id].withdraw {
                 node.start_dispatch(&mut s, id);
             }
+        });
+    }
+    pub(super) fn probe_peer(&self, id: String) {
+        let node = self.clone();
+        tokio::spawn(async move {
+            let _ = timeout(Duration::from_secs(8), async {
+                let connection = node.connect(&id).await?;
+                let (mut tx, mut rx) = connection.open_bi().await?;
+                write(&mut tx, &Request::Ping).await?;
+                if matches!(read(&mut rx).await?, Reply::Ready) {
+                    let mut state = node.state.lock().await;
+                    if state.settings.peers.contains_key(&id) {
+                        state.seen.insert(id, Instant::now());
+                    }
+                }
+                Ok::<_, anyhow::Error>(())
+            })
+            .await;
         });
     }
     async fn connect(&self, to: &str) -> Result<Connection> {
