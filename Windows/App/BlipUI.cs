@@ -425,17 +425,17 @@ public sealed partial class MainWindow
             transfer.ItemNames.FirstOrDefault() ?? "Outgoing transfer") : peer;
         var detail = new StackPanel { Spacing = 2 };
         detail.Children.Add(QuickText(title, 13, true));
-        detail.Children.Add(QuickText((outgoing ? peer + " · " : "") + (queuedRelay ? "Queued for relay" : IrohMode && transfer.Status == "Paused" ? "Stored on relay" : transfer.ProgressLabel) +
+        detail.Children.Add(QuickText((outgoing ? peer + " · " : "") + (queuedRelay ? "Queued for relay" : IrohMode ? transfer.IrohProgressLabel : transfer.ProgressLabel) +
             (BlipRunning ? "" : " · last known"), 12));
         if (IrohMode && !outgoing) detail.Children.Add(QuickText(transfer.ItemLabel, 11));
         if (!outgoing || IrohMode && transfer.CanCancelIroh)
         {
             var progress = new ProgressBar { Height = 5 };
             AutomationProperties.SetName(progress, outgoing ? "Outgoing transfer progress" : "Incoming transfer progress");
-            var bytes = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
+            var bytes = IrohMode ? null : new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
             BlipIncomingCard.ConfigureProgress(transfer, progress, bytes, outgoing || blipAutoAccepted.ContainsKey(transfer.Id) && transfer.AwaitingAcceptance);
             detail.Children.Add(progress);
-            detail.Children.Add(bytes);
+            if (bytes != null) detail.Children.Add(bytes);
             if (transfer.HasError)
                 detail.Children.Add(new TextBlock { Text = transfer.FailureLabel, FontSize = 11, TextWrapping = TextWrapping.Wrap });
         }

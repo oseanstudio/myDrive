@@ -3,6 +3,16 @@ string account=Guid.NewGuid().ToString(),peer=Guid.NewGuid()+":"+Guid.NewGuid();
 var status=new BlipStatus{Authenticated=true,UserId=account};
 var transfer=new BlipTransfer{Id=Guid.NewGuid().ToString(),Peer=peer,Direction="Incoming",Status="Invited",LinkOnly=true};
 void Check(bool value,string name){if(!value)throw new Exception(name);Console.WriteLine(name);}
+foreach (var direction in new[] { "Outgoing", "Incoming" })
+{
+    var live = new BlipTransfer { Direction = direction, Status = "Active", Progress = 29, TotalBytes = 100 };
+    Check(live.IrohProgressLabel.EndsWith("29%") && !live.IrohProgressLabel.Contains("bytes"), direction + " Iroh percentage");
+    live.Progress = 999;
+    live.TotalBytes = 1000;
+    Check(live.IrohProgressLabel.EndsWith("99%"), "incomplete transfer stays under 100%");
+    live.TotalBytes = 0;
+    Check(!live.IrohProgressLabel.Contains('%'), "unknown total has no percentage");
+}
 Check(!BlipTrustPolicy.Allowed(status,account,Array.Empty<string>(),transfer),"unknown sender denied by default");
 Check(BlipTrustPolicy.AutoReceive(status,account,new[]{peer},transfer),"approved invitation can receive automatically");
 Check(!BlipTrustPolicy.Allowed(status,Guid.NewGuid().ToString(),new[]{peer},transfer),"approval is scoped to signed-in account");

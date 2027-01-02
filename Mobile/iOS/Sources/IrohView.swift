@@ -189,7 +189,12 @@ struct IrohView: View {
                         Text([item.direction, peer?.name ?? "Device", item.status == "Paused" ? "Stored on relay" : item.status].joined(separator: " ? "))
                             .font(.caption).foregroundStyle(.secondary)
                         if ["Pending", "Active"].contains(item.status), item.total_bytes > 0 {
-                            ProgressView(value: Double(item.progress), total: Double(item.total_bytes))
+                            let done = Double(max(0, min(item.progress, item.total_bytes)))
+                            let total = Double(item.total_bytes)
+                            HStack {
+                                ProgressView(value: done, total: total)
+                                Text("\(Int(done * 100 / total))%").font(.caption.monospacedDigit())
+                            }
                         }
                         if item.direction == "Incoming" && item.status == "Invited" {
                             Button("Receive") { run("accept-manual", ["id":item.id]) }.buttonStyle(.bordered)

@@ -283,8 +283,9 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
                     if (status == "Active" || status == "Pending") {
                         val total = item.optLong("total_bytes")
                         if (total > 0) {
-                            val fraction = item.optLong("progress").coerceIn(0L, total).toFloat() / total
-                            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                            val done = item.optLong("progress").coerceIn(0L, total).toDouble()
+                            LinearProgressIndicator(progress = { (done / total).toFloat() }, modifier = Modifier.fillMaxWidth())
+                            Text("${(done * 100 / total).toInt()}%", style = MaterialTheme.typography.bodySmall)
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }

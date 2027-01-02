@@ -18,6 +18,7 @@ internal sealed class BlipIncomingCard : UserControl
     internal BlipTransfer? Transfer { get; private set; }
     private string? failure;
     private bool automatic;
+    private bool isIroh;
     private bool isDetail;
     public event Action? DismissRequested;
     public event Action? LayoutChanged;
@@ -72,6 +73,8 @@ internal sealed class BlipIncomingCard : UserControl
 
     public void Update(BlipTransfer transfer, string name, bool auto, bool detail = false, bool iroh = false)
     {
+        isIroh = iroh;
+        if (iroh) bytes.Visibility = Visibility.Collapsed;
         cancel.Visibility = iroh && transfer.CanCancelIroh ? Visibility.Visible : Visibility.Collapsed;
         open.Content = iroh ? "Show in Iroh" : "Show in Blip";
         if (Transfer?.Id != transfer.Id || Transfer?.Status != transfer.Status || Transfer?.HasError != transfer.HasError)
@@ -96,26 +99,25 @@ internal sealed class BlipIncomingCard : UserControl
     {
         if (Transfer is not { } value) return;
         state.Text = failure != null || value.HasError ? "Needs attention" : value.ConfirmedComplete ? "Received"
-            : automatic && value.AwaitingAcceptance ? "Requesting…" : value.StateLabel;
+            : automatic && value.AwaitingAcceptance ? "Requesting…" : isIroh ? value.IrohProgressLabel : value.StateLabel;
         details.Text = failure ?? (value.HasError ? value.FailureLabel : "");
         details.Visibility = details.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         receive.Visibility = value.AwaitingAcceptance && (!automatic || failure != null) ? Visibility.Visible : Visibility.Collapsed;
         open.Visibility = !isDetail && (value.HasError || failure != null) ? Visibility.Visible : Visibility.Collapsed;
-        ConfigureProgress(value, progress, bytes, automatic && value.AwaitingAcceptance && failure == null);
+        ConfigureProgress(value, progress, isIroh ? null : bytes, automatic && value.AwaitingAcceptance && failure == null);
     }
 
-    public static void ConfigureProgress(BlipTransfer value, ProgressBar progress, TextBlock bytes, bool starting = false)
+    public static void ConfigureProgress(BlipTransfer value, ProgressBar progress, TextBlock? bytes, bool starting = false)
     {
         bool active = value.ReceivingFiles || starting;
         bool interrupted = value.HasError || value.Status == "Cancelled";
         bool knownProgress = value.Progress > 0 || value.HasByteTotal;
         progress.Visibility = active || interrupted && value.HasByteTotal ? Visibility.Visible : Visibility.Collapsed;
-        bytes.Visibility = active || value.HasError || interrupted && knownProgress ? Visibility.Visible : Visibility.Collapsed;
         progress.IsIndeterminate = active && !value.HasByteTotal && value.Status != "Paused";
         progress.Maximum = Math.Max(1, value.TotalBytes);
         progress.Value = Math.Clamp(value.Progress, 0, Math.Max(1, value.TotalBytes));
-        bytes.Text = value.Direction == "Outgoing"
-            ? (value.HasByteTotal ? $"{value.Progress:N0} / {value.TotalBytes:N0} bytes sent" : "Preparing transfer")
-            : value.ByteLabel;
+        if (bytes == null) return;
+        bytes.Visibility = active || value.HasError || interrupted && knownProgress ? Visibility.Visible : Visibility.Collapsed;
+        bytes.Text = value.ByteLabel;
     }
 }

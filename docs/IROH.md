@@ -4,7 +4,7 @@ Use myDrive on both ends. Each installation creates its own public device ID on 
 
 ## Transfer progress
 
-During a transfer, open **Iroh** on either device to see the progress bar. Choose **Cancel** on either end to stop the transfer. The sender may show more bytes while data is in transit. A full bar means the bytes have moved. Delivery is confirmed separately. Once a relay has stored the transfer, the sender can no longer recall it.
+During a transfer, open **Iroh** on either device to see the progress bar and percentage. Choose **Cancel** on either end to stop the transfer. The sender may show more bytes while data is in transit. A full bar means the bytes have moved. Delivery is confirmed separately. Once a relay has stored the transfer, the sender can no longer recall it.
 
 ## Pair and send
 

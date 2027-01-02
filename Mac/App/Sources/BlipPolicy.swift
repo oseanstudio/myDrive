@@ -81,10 +81,6 @@ struct BlipTransfer: Identifiable, Codable, Equatable {
     }
     var byteLabel: String {
         let bytes = max(0, progress ?? 0)
-        if direction == "Outgoing" {
-            guard let total = total_bytes, total > 0 else { return "Preparing transfer" }
-            return "\(min(bytes, total).formatted()) / \(total.formatted()) bytes sent"
-        }
         guard let total = total_bytes, total > 0 else {
             return "\(bytes.formatted()) bytes received · total unavailable"
         }

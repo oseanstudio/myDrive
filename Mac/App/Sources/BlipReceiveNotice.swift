@@ -192,7 +192,7 @@ struct BlipReceiveNoticeView: View {
                     } else if let problem = receiver.problem, transfer.pending {
                         Text(problem).font(.system(size: 11)).foregroundStyle(.red).lineLimit(3)
                     }
-                    BlipReceiveProgress(transfer: transfer, starting: receiver.receiving.contains(transfer.id) && transfer.pending)
+                    BlipReceiveProgress(transfer: transfer, starting: receiver.receiving.contains(transfer.id) && transfer.pending, iroh: receiver.iroh)
                     HStack {
                         if transfer.pending && !receiver.receiving.contains(transfer.id) {
                             Button("Receive") { receiver.receive(transfer) }
@@ -240,6 +240,7 @@ struct BlipReceiveNoticeView: View {
 struct BlipReceiveProgress: View {
     let transfer: BlipTransfer
     var starting = false
+    var iroh = false
 
     var body: some View {
         let outgoing = transfer.direction == "Outgoing"
@@ -255,7 +256,14 @@ struct BlipReceiveProgress: View {
                 } else if moving && transfer.status != "Paused" {
                     ProgressView().progressViewStyle(.linear).accessibilityLabel(outgoing ? "Sending data" : "Receiving data")
                 }
-                Text(transfer.byteLabel).font(.system(size: 11)).foregroundStyle(.secondary)
+                if iroh {
+                    if total > 0 {
+                        Text("\(Int(Double(min(bytes, total)) * 100 / Double(total)))%")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(transfer.byteLabel).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
             }
         }
     }

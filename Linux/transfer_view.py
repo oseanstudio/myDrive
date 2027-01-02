@@ -1185,9 +1185,10 @@ class TransferView:
                 panel.append(progress)
             caption = (f"{done:,} / {total:,} bytes received · {max(0, total - done):,} remaining"
                        if total else f"{done:,} bytes received · total unavailable")
-            if outgoing:
-                caption = f"{done:,} / {total:,} bytes sent" if total else "Preparing transfer"
-            panel.append(Gtk.Label(label=caption, wrap=True, xalign=0, max_width_chars=38))
+            if self.is_iroh:
+                caption = f"{min(100, done * 100 // total)}%" if total else ""
+            if caption:
+                panel.append(Gtk.Label(label=caption, wrap=True, xalign=0, max_width_chars=38))
         if not outgoing and status == "Invited" and not has_error:
             panel.append(button("Receive", lambda: self.accept(transfer)))
         if not details and (has_error or problem):

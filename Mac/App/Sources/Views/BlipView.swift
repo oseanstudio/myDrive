@@ -552,7 +552,7 @@ struct BlipView: View {
                     Text(transfer.failureLabel).font(.system(size: 11)).foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
-                BlipReceiveProgress(transfer: transfer, starting: transfer.pending && receiver.receiving.contains(transfer.id))
+                BlipReceiveProgress(transfer: transfer, starting: transfer.pending && receiver.receiving.contains(transfer.id), iroh: receiver.iroh)
             }
             Spacer(minLength: 6)
             if receiver.iroh && transfer.canCancelIroh {

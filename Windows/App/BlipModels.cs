@@ -94,6 +94,17 @@ public sealed class BlipTransfer
         ? ErrorMessage + (ErrorCode is { } code ? $" (Blip code {code})" : "")
         : ErrorCode is { } native ? $"Blip reported error code {native} without a description."
         : "Blip stopped the transfer without reporting a reason.";
+    internal string IrohProgressLabel
+    {
+        get
+        {
+            if (Status == "Paused") return "Stored on relay";
+            var label = Status == "Active" ? (Direction == "Outgoing" ? "Sending" : "Receiving") : StateLabel;
+            if (!HasByteTotal || !CanCancelIroh) return label;
+            int percent = (int)(100m * Math.Clamp(Progress, 0, TotalBytes) / TotalBytes);
+            return $"{label} · {percent}%";
+        }
+    }
     public string ProgressLabel=>Status=="Active"&&TotalBytes>0&&Progress>=0&&Progress<=TotalBytes?$"{(Direction=="Outgoing"?"Sending":"Receiving")} · {100.0*Progress/TotalBytes:0}%":StateLabel;
     public bool ConfirmedComplete => Status == "Completed" && Completed && !HasError;
     public bool IsLive => !Dismissed && !Completed &&
