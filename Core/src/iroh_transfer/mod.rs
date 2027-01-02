@@ -230,7 +230,22 @@ impl Node {
             .create(true)
             .truncate(false)
             .open(root.join("lock"))?;
-        fs2::FileExt::try_lock_exclusive(&lock).context("Iroh is already running")?;
+        // On macOS a just-closed profile can briefly remain locked during restart.
+        // Never proceed without the exclusive lock or retry other filesystem errors.
+        let deadline = Instant::now() + Duration::from_millis(250);
+        loop {
+            match fs2::FileExt::try_lock_exclusive(&lock) {
+                Ok(()) => break,
+                Err(e)
+                    if cfg!(target_os = "macos")
+                        && e.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(e) => return Err(e).context("Iroh is already running"),
+            }
+        }
         let path = root.join("identity");
         if !path.exists() {
             let mut bytes = [0; 32];
