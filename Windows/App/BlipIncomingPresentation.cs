@@ -53,7 +53,7 @@ public sealed partial class MainWindow
         if (blipIncomingWindow == null)
         {
             blipIncomingWindow = new BlipIncomingWindow(t => _ = ReceiveFromBlipNotice(t, noticeSession),
-                BlipNoticeSettings, TrayPopupAnchor, ShowIncomingInBlip);
+                BlipNoticeSettings, TrayPopupAnchor, ShowIncomingInBlip, t => _ = CancelIrohTransfer(t));
             blipIncomingWindow.NoticeDismissed += id =>
             {
                 dismissedIncomingBlips.Add(id);
@@ -76,7 +76,7 @@ public sealed partial class MainWindow
         if (inlineBlipCard == null)
         {
             inlineBlipCard = new BlipIncomingCard(() => hwnd, t => _ = ReceiveFromBlipNotice(t, noticeSession),
-                ShowIncomingInBlip, BlipNoticeSettings, inline: true);
+                ShowIncomingInBlip, BlipNoticeSettings, inline: true, cancelIroh: t => _ = CancelIrohTransfer(t));
             inlineBlipCard.DismissRequested += () =>
             {
                 if (incomingBlipTransfer is { } shown) dismissedIncomingBlips.Add(shown.Id);

@@ -425,7 +425,8 @@ struct BlipQueuedSend: Codable, Identifiable {
                 if !invitationsOnly { nextFull = .now + .seconds(2) }
                 await self?.refresh(invitationsOnly: invitationsOnly)
                 let delay = self?.adapterAvailable == true || self?.backgroundInput != nil ? 2 : 10
-                try? await Task.sleep(for: fast ? .milliseconds(180) : .seconds(delay))
+                let moving = self?.iroh == true && self?.transfers.contains(where: { $0.status == "Active" || $0.status == "Pending" }) == true
+                try? await Task.sleep(for: moving ? .milliseconds(400) : fast ? .milliseconds(180) : .seconds(delay))
             }
         }
     }
@@ -780,6 +781,12 @@ struct BlipQueuedSend: Codable, Identifiable {
                 if value.item_names?.isEmpty != false { value.item_names = before.item_names }
                 return value
             } + relayReceived.values.sorted { $0.id < $1.id }
+            if iroh && noticeSession == identity {
+                let cancelled = Set(nextTransfers.filter { $0.status == "Cancelled" }.map(\.id))
+                for item in transfers where item.direction == "Incoming" && item.isLive && cancelled.contains(item.id) {
+                    NotificationCenter.default.post(name: .myDriveBlipNoticeResolved, object: item.id)
+                }
+            }
             if transfers != nextTransfers { transfers = nextTransfers }
             if !receiving.isEmpty || !nextReceiveAttempt.isEmpty {
                 let pending = Set(transfers.lazy.filter(\.pending).map(\.id))
@@ -1073,7 +1080,7 @@ struct BlipQueuedSend: Codable, Identifiable {
         }
     }
     func cancelSend(_ transfer: BlipTransfer) {
-        guard transfer.direction == "Outgoing", transfer.isLive else { return }
+        guard iroh ? transfer.canCancelIroh : (transfer.direction == "Outgoing" && transfer.isLive) else { return }
         cancelOutgoing(id: transfer.id, relay: false)
     }
     func cancelQueuedSend(_ item: BlipQueuedSend) {

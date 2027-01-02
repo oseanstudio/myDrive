@@ -21,12 +21,12 @@ internal sealed class BlipIncomingWindow : Window
     public event Action<string>? NoticeDismissed;
 
     public BlipIncomingWindow(Action<BlipTransfer> accept, Action settings, Func<RectInt32> anchor,
-                              Action<BlipTransfer>? show = null)
+                              Action<BlipTransfer>? show = null, Action<BlipTransfer>? cancelIroh = null)
     {
         this.anchor = anchor;
         Title = "myDrive · Incoming transfer";
         AppWindow.SetIcon(MainWindow.AppIconPath);
-        card = new BlipIncomingCard(() => WindowNative.GetWindowHandle(this), accept, show ?? (_ => { }), settings, inline: false);
+        card = new BlipIncomingCard(() => WindowNative.GetWindowHandle(this), accept, show ?? (_ => { }), settings, inline: false, cancelIroh: cancelIroh);
         card.LayoutChanged += () => { if (AppWindow.IsVisible) SizeNearTray(); };
         card.MenuActive += active => { menuOpen = active; UpdateExpiry(); };
         card.DismissRequested += Dismiss;

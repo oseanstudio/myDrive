@@ -2,6 +2,10 @@
 
 Use myDrive on both ends. Each installation creates its own public device ID on first use. An Iroh account or password is unnecessary. Keep the private app profile on the original device. Losing it means pairing a new ID.
 
+## Transfer progress
+
+During a transfer, open **Iroh** on either device to see the progress bar. Choose **Cancel** on either end to stop the transfer. The sender may show more bytes while data is in transit. A full bar means the bytes have moved. Delivery is confirmed separately. Once a relay has stored the transfer, the sender can no longer recall it.
+
 ## Pair and send
 
 1. On a computer, myDrive opens on **Iroh**, the first tab to the left of **Blip**. On a phone, open **Devices** and select **Send and receive with Iroh**.
@@ -44,4 +48,4 @@ The shared engine uses the Iroh N0 preset for endpoint discovery and encrypted c
 
 The receiver validates paths and declared lengths, rejects symlinks and special files during staging, and verifies SHA-256 digests before publication. It reserves unique download names and keeps receipts to handle duplicate offers. Both sides need space for staging. The current limits are 256 top-level items per batch, 50,000 entries, a 16 MiB offer, and 128 pending transfers per profile.
 
-Run the core tests with `cargo test --locked --manifest-path Core/Cargo.toml`. Run bridge tests with `cargo test --locked --manifest-path Mobile/Iroh/Cargo.toml`. For a live test with three disposable device identities, run `python tests/iroh-handoff.py /path/to/mydrive-core`. It contacts Iroh discovery, exercises cancellation, restarts the relay, and checks receipt and cleanup.
+Run `python tests/iroh-progress.py /path/to/mydrive-core` to check live progress, cancellation from either side and successful delivery afterwards. Run the core tests with `cargo test --locked --manifest-path Core/Cargo.toml`. Run bridge tests with `cargo test --locked --manifest-path Mobile/Iroh/Cargo.toml`. For a live test with three disposable device identities, run `python tests/iroh-handoff.py /path/to/mydrive-core`. It contacts Iroh discovery, exercises cancellation, restarts the relay, and checks receipt and cleanup.

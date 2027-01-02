@@ -98,6 +98,7 @@ public sealed class BlipTransfer
     public bool ConfirmedComplete => Status == "Completed" && Completed && !HasError;
     public bool IsLive => !Dismissed && !Completed &&
         Status is "Created" or "InviteRequested" or "Invited" or "Pending" or "Active" or "Paused" or "ResumeRequested";
+    public bool CanCancelIroh => IsLive && Status is "Pending" or "Invited" or "Active";
     public bool AwaitingAcceptance=>Direction=="Incoming"&&Status=="Invited"&&!HasError&&!Dismissed;
     public string StateLabel => HasError ? "Needs attention" : ConfirmedComplete ? "Completed" : Status switch
     {

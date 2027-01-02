@@ -113,6 +113,11 @@ struct BlipView: View {
                 Text(receiver.state).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             if !receiver.iroh || receiver.recipients.count > 5 || !query.isEmpty { searchRow }
+            if receiver.iroh {
+                ForEach(receiver.transfers.filter { $0.isLive && $0.id != incomingNoticeID }) { transfer in
+                    liveTransfer(transfer)
+                }
+            }
             if receiver.connected { recipientPanel }
             if receiver.iroh && receiver.connected && panel == nil { IrohNearbyView(receiver: receiver, onPair: choosePair) }
             if !receiver.iroh && receiver.canSetUpBlip {
@@ -128,7 +133,7 @@ struct BlipView: View {
             if let problem = receiver.problem {
                 Text(problem).font(.system(size: 11)).foregroundStyle(.red)
             }
-            let live = receiver.transfers.filter { $0.direction == "Incoming" && $0.isLive && $0.id != incomingNoticeID }
+            let live = receiver.transfers.filter { !receiver.iroh && $0.direction == "Incoming" && $0.isLive && $0.id != incomingNoticeID }
             let recentFailures = receiver.transfers.filter { $0.failedIncoming && $0.dismissed != true && $0.id != incomingNoticeID }
                 .sorted { ($0.updated_at ?? 0) > ($1.updated_at ?? 0) }
             ForEach(live + Array(recentFailures.prefix(3))) { transfer in
@@ -314,7 +319,7 @@ struct BlipView: View {
     }
 
     private var sends: [SendingItem] {
-        let direct = receiver.transfers.filter { $0.direction == "Outgoing" && $0.isLive }.map(SendingItem.direct)
+        let direct = receiver.transfers.filter { !receiver.iroh && $0.direction == "Outgoing" && $0.isLive }.map(SendingItem.direct)
         let ids = Set(direct.map(\.id))
         return direct + receiver.relayQueued.filter { !ids.contains($0.id) }.map(SendingItem.relay)
     }
@@ -532,12 +537,16 @@ struct BlipView: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 let name = receiver.senderLabel(transfer.peer)
-                Text(name)
+                let outgoing = transfer.direction == "Outgoing"
+                Text(receiver.iroh ? (outgoing ? "To " : "From ") + name : name)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1).truncationMode(.middle)
                 let progress = transfer.has_error ? "Needs attention" : receiver.receiving.contains(transfer.id) ? "Receiving" :
                     transfer.pending ? "Waiting for you" : transfer.status
-                Text(progress)
+                if receiver.iroh, let file = transfer.item_names?.first {
+                    Text(file).lineLimit(1).truncationMode(.middle)
+                }
+                Text(outgoing ? transfer.sendCaption : progress)
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 if transfer.has_error {
                     Text(transfer.failureLabel).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -546,6 +555,10 @@ struct BlipView: View {
                 BlipReceiveProgress(transfer: transfer, starting: transfer.pending && receiver.receiving.contains(transfer.id))
             }
             Spacer(minLength: 6)
+            if receiver.iroh && transfer.canCancelIroh {
+                Button("Cancel") { receiver.cancelSend(transfer) }.controlSize(.small)
+                    .disabled(receiver.cancellingSends.contains(transfer.id))
+            }
             if transfer.failedIncoming {
                 Button("Dismiss") { receiver.dismissFailure(transfer) }.controlSize(.small)
                     .help("Hide this error without deleting files")

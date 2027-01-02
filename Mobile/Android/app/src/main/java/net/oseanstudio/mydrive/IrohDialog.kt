@@ -137,7 +137,7 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
                 }
                 baseline = true
             } catch (e: Exception) { problem = e.message ?: "Iroh could not connect" }
-            delay(1800)
+            delay(if (snapshot.rows("transfers").any { it.optString("status") == "Active" }) 400L else 1800L)
         }
     }
     val devices = snapshot.rows("devices")
@@ -280,6 +280,15 @@ fun IrohDialog(model: DriveModel, dismiss: () -> Unit) {
                     Text(item.getJSONArray("item_names").optString(0))
                     Text(listOf(item.getString("direction"), peer?.getString("name").orEmpty(),
                         if (status == "Paused") "Stored on relay" else status).joinToString(" - "))
+                    if (status == "Active" || status == "Pending") {
+                        val total = item.optLong("total_bytes")
+                        if (total > 0) {
+                            val fraction = item.optLong("progress").coerceIn(0L, total).toFloat() / total
+                            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
                     if (status == "Invited" && item.getString("direction") == "Incoming")
                         Button(onClick = { runAction { context.iroh("accept-manual", "id" to id) } }) { Text("Receive") }
                     if (status in listOf("Active", "Pending", "Invited"))

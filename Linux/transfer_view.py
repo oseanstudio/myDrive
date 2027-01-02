@@ -448,7 +448,9 @@ class TransferView:
             if self.current_incoming:
                 current_id = self.current_incoming["transfer_id"]
                 current = next((item for item in snapshot.get("transfers", []) if item.get("transfer_id") == current_id), None)
-                if current and not completed(self.current_incoming):
+                if self.is_iroh and current and current.get("status") == "Cancelled":
+                    self.dismiss_incoming(current_id)
+                elif current and not completed(self.current_incoming):
                     self.present_incoming(current)
             for transfer in copies:
                 self.copy_automatically(transfer, self.owner(snapshot))
@@ -726,6 +728,11 @@ class TransferView:
         else:
             search.remove(self.recipient_entry)
             focused = False
+        if self.is_iroh:
+            for transfer in self.snapshot.get("transfers", []):
+                if (transfer.get("direction") == "Outgoing" and not transfer.get("dismissed")
+                        and transfer.get("status") in self.LIVE):
+                    self.page.append(self.receive_status_card(transfer, details=True))
         self.page.append(self.recipient_rows)
         self.render_recipient_rows()
         if focused and identity:
@@ -933,6 +940,8 @@ class TransferView:
                 for identifier, name, transfer, relay in items if identifier and identifier not in self.cancelling_sends]
 
     def send_cancel_control(self, items, name):
+        if self.is_iroh:
+            return None
         actions = self.sending_cancellations(items)
         if not actions:
             return None
@@ -1142,6 +1151,12 @@ class TransferView:
             "ResumeRequested": "Resuming", "Cancelled": "Cancelled", "Paused": "Paused",
         }.get(status, status)
         controls = []
+        outgoing = transfer.get("direction") == "Outgoing"
+        if outgoing:
+            caption = {"Invited": "Waiting for acceptance", "Active": "Sending",
+                       "Paused": "Stored on relay"}.get(status, caption)
+        if self.is_iroh and status in ("Invited", "Pending", "Active"):
+            controls.append(button("Cancel", lambda: self.cancel_send(transfer)))
         if dismiss:
             close = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Dismiss incoming transfer")
             close.connect("clicked", lambda *_: self.dismiss_incoming(identifier))
@@ -1159,10 +1174,10 @@ class TransferView:
             panel.append(Gtk.Label(label=problem, wrap=True, xalign=0, max_width_chars=40, selectable=True))
         done = max(0, transfer.get("progress") or 0)
         total = max(0, transfer.get("total_bytes") or 0)
-        if active or has_error or status == "Cancelled" and (done or total):
+        if active or outgoing and status == "Invited" or has_error or status == "Cancelled" and (done or total):
             if total or active and status != "Paused":
                 progress = Gtk.ProgressBar()
-                progress.update_property([Gtk.AccessibleProperty.LABEL], ["Incoming transfer progress"])
+                progress.update_property([Gtk.AccessibleProperty.LABEL], ["Outgoing transfer progress" if outgoing else "Incoming transfer progress"])
                 if total:
                     progress.set_fraction(min(1, done / total))
                 else:
@@ -1170,8 +1185,10 @@ class TransferView:
                 panel.append(progress)
             caption = (f"{done:,} / {total:,} bytes received · {max(0, total - done):,} remaining"
                        if total else f"{done:,} bytes received · total unavailable")
+            if outgoing:
+                caption = f"{done:,} / {total:,} bytes sent" if total else "Preparing transfer"
             panel.append(Gtk.Label(label=caption, wrap=True, xalign=0, max_width_chars=38))
-        if status == "Invited" and not has_error:
+        if not outgoing and status == "Invited" and not has_error:
             panel.append(button("Receive", lambda: self.accept(transfer)))
         if not details and (has_error or problem):
             panel.append(button("Show in Iroh" if self.is_iroh else "Show in Blip", lambda: self.open_incoming_details(transfer)))

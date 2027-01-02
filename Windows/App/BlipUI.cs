@@ -77,11 +77,15 @@ public sealed partial class MainWindow
     {
         if (!diagnosticMode) _ = LoadBlipDownloadSettings();
         // Network polling and browser dispatch must not depend on a visible XAML window.
+        int ticks = 0;
         blipTimer = new System.Threading.Timer(async _ =>
         {
             if (diagnosticMode || quitting) return;
-            await Task.WhenAll(RefreshTransport(irohSession, false), RefreshTransport(blipSession, false)).ConfigureAwait(false);
-        }, null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
+            if (Interlocked.Increment(ref ticks) % 5 == 1)
+                await Task.WhenAll(RefreshTransport(irohSession, false), RefreshTransport(blipSession, false)).ConfigureAwait(false);
+            else if (irohSession.Snapshot?.Transfers.Any(t => t.Status is "Active" or "Pending") == true)
+                await RefreshTransport(irohSession, false).ConfigureAwait(false);
+        }, null, TimeSpan.Zero, TimeSpan.FromMilliseconds(400));
         Closed += (_, _) => {blipTimer?.Dispose();blipIncomingWindow?.Stop(); _ = standby.StopAsync(); _ = iroh.Stop();};
     }
     private Task RefreshBlip(bool fullSnapshot = true) => RefreshTransport(SelectedSession, fullSnapshot);
@@ -150,7 +154,11 @@ public sealed partial class MainWindow
                 var notices=session.Notices.Update(snapshot.Status,snapshot.Transfers);
                 if (notices.Count > 0 || Volatile.Read(ref incomingBlipTransfer) != null) DispatcherQueue.TryEnqueue(()=>{
                     foreach(var transfer in notices)UpdateIncomingBlip(transfer,true,session);
-                    if(snapshot.Transfers.FirstOrDefault(t=>t.Id==incomingBlipTransfer?.Id) is {} current)UpdateIncomingBlip(current,false,session);
+                    if(snapshot.Transfers.FirstOrDefault(t=>t.Id==incomingBlipTransfer?.Id) is {} current)
+                    {
+                        if (session.IsIroh && current.Status == "Cancelled") ResolveIncomingNotice(current.Id);
+                        else UpdateIncomingBlip(current,false,session);
+                    }
                 });
                 foreach (var transfer in snapshot.Transfers)
                 {
@@ -289,9 +297,9 @@ public sealed partial class MainWindow
             else if (blipSnapshot == null) page.Children.Add(QuickText("Starting Iroh...", 12));
             else if (blipSnapshot.Devices.Count == 0 && iroh.Nearby.Length == 0) page.Children.Add(QuickText("Add a device to send files and links.", 12));
             RenderIrohPairRequests();
+            AddLiveBlipTransfers();
             RenderBlipRecipients();
             RenderIrohNearby();
-            AddLiveBlipTransfers("Incoming");
             return;
         }
         bool running = BlipRunning, signedIn = blipSnapshot?.Status.Authenticated == true;
@@ -314,7 +322,7 @@ public sealed partial class MainWindow
             : "Connect directly in myDrive or reuse the account in desktop Blip.", 12));
         if (running && BlipDesktop && !signedIn) page.Children.Add(Text("Sign in in the Blip desktop app, then refresh here.", 12));
         if (running && !signedIn && !BlipDesktop) page.Children.Add(Text("Use your Blip account to connect this computer as a separate device. Sign-in starts only when you choose Connect Blip.", 12));
-        AddLiveBlipTransfers("Incoming");
+        AddLiveBlipTransfers();
     }
 
     private sealed record BlipSendingItem(BlipTransfer Transfer, bool Relay, bool Preparing = false);
@@ -325,7 +333,7 @@ public sealed partial class MainWindow
             .Where(transfer => transfer.Direction == "Outgoing" && transfer.IsLive && !IsRelayPacket(transfer))
             .Select(transfer => new BlipSendingItem(transfer, false));
         if (preparingBlipSend is { } preparing) live = live.Append(preparing);
-        if (IrohMode) return live.ToList();
+        if (IrohMode) return live.Where(item => item.Preparing).ToList();
         return live.Concat(blipRelayQueued.Select(item => new BlipSendingItem(new BlipTransfer
         {
             Id = item.id, Peer = item.peer, ItemNames = [item.label], Direction = "Outgoing", Status = "QueuedForRelay",
@@ -364,16 +372,22 @@ public sealed partial class MainWindow
         return multiple;
     }
 
-    private void AddLiveBlipTransfers(string direction)
+    private void AddLiveBlipTransfers()
     {
-        var incoming = blipSnapshot?.Transfers.Where(t => t.Direction == direction && t.Id != incomingBlipTransfer?.Id &&
+        var visible = blipSnapshot?.Transfers.Where(t => (t.Direction == "Incoming" || IrohMode && t.IsLive) && t.Id != incomingBlipTransfer?.Id &&
             (t.IsLive || !t.Dismissed && t.HasError)).ToList() ?? [];
-        var transfers = incoming.Where(t => t.IsLive).Concat(incoming.Where(t => !t.IsLive)
+        var transfers = visible.Where(t => t.IsLive).Concat(visible.Where(t => !t.IsLive)
             .OrderByDescending(t => t.UpdatedAt).Take(3)).ToList();
         if (transfers is { Count: > 0 })
         {
             // ListView virtualizes rows and keeps the compact window at the existing fixed size.
             var list = new ListView { SelectionMode = ListViewSelectionMode.None, MaxHeight = compact ? 215 : 480, HorizontalAlignment = HorizontalAlignment.Stretch };
+            if (IrohMode)
+            {
+                list.ItemContainerStyle = new Style(typeof(ListViewItem));
+                list.ItemContainerStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+                list.ItemContainerStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(2, 0, 2, 0)));
+            }
             foreach (var transfer in transfers) list.Items.Add(BlipTransferRow(transfer));
             page.Children.Add(list);
         }
@@ -411,14 +425,15 @@ public sealed partial class MainWindow
             transfer.ItemNames.FirstOrDefault() ?? "Outgoing transfer") : peer;
         var detail = new StackPanel { Spacing = 2 };
         detail.Children.Add(QuickText(title, 13, true));
-        detail.Children.Add(QuickText((outgoing ? peer + " · " : "") + (queuedRelay ? "Queued for relay" : transfer.ProgressLabel) +
+        detail.Children.Add(QuickText((outgoing ? peer + " · " : "") + (queuedRelay ? "Queued for relay" : IrohMode && transfer.Status == "Paused" ? "Stored on relay" : transfer.ProgressLabel) +
             (BlipRunning ? "" : " · last known"), 12));
-        if (!outgoing)
+        if (IrohMode && !outgoing) detail.Children.Add(QuickText(transfer.ItemLabel, 11));
+        if (!outgoing || IrohMode && transfer.CanCancelIroh)
         {
             var progress = new ProgressBar { Height = 5 };
-            AutomationProperties.SetName(progress, "Incoming transfer progress");
+            AutomationProperties.SetName(progress, outgoing ? "Outgoing transfer progress" : "Incoming transfer progress");
             var bytes = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
-            BlipIncomingCard.ConfigureProgress(transfer, progress, bytes, blipAutoAccepted.ContainsKey(transfer.Id) && transfer.AwaitingAcceptance);
+            BlipIncomingCard.ConfigureProgress(transfer, progress, bytes, outgoing || blipAutoAccepted.ContainsKey(transfer.Id) && transfer.AwaitingAcceptance);
             detail.Children.Add(progress);
             detail.Children.Add(bytes);
             if (transfer.HasError)
@@ -426,7 +441,18 @@ public sealed partial class MainWindow
         }
         row.Children.Add(detail);
         ToolTipService.SetToolTip(row, title + "\n" + transfer.Id + "\n" + transfer.Peer); AutomationProperties.SetName(row, title + ", " + transfer.StateLabel);
-        if (transfer.AwaitingAcceptance && blipAutoAccepted.ContainsKey(transfer.Id))
+        if (IrohMode && transfer.CanCancelIroh)
+        {
+            var controls = new StackPanel { Spacing = 3 };
+            if (transfer.AwaitingAcceptance && !blipAutoAccepted.ContainsKey(transfer.Id))
+                controls.Children.Add(QuickButton("Receive", () => _ = AcceptBlip(transfer)));
+            var cancel = QuickButton("Cancel", () => _ = CancelIrohTransfer(transfer));
+            cancel.IsEnabled = !cancellingBlipSends.Contains(transfer.Id);
+            controls.Children.Add(cancel);
+            Grid.SetColumn(controls, 1);
+            row.Children.Add(controls);
+        }
+        else if (transfer.AwaitingAcceptance && blipAutoAccepted.ContainsKey(transfer.Id))
         {
             var receiving=QuickText("Receiving…",12);Grid.SetColumn(receiving,1);row.Children.Add(receiving);
         }
@@ -434,7 +460,7 @@ public sealed partial class MainWindow
         {
             var accept = QuickButton("Receive", () => _ = AcceptBlip(transfer)); accept.IsEnabled = BlipRunning && blipSnapshot?.Status.Authenticated == true && !busy; Grid.SetColumn(accept, 1); row.Children.Add(accept);
         }
-        else if (outgoing)
+        else if (outgoing && !IrohMode)
         {
             bool cancelling = cancellingBlipSends.Contains(transfer.Id);
             var stop = QuickButton(cancelling ? "Cancelling…" : "Cancel", () => _ = CancelBlipSend(transfer, queuedRelay));
@@ -444,6 +470,23 @@ public sealed partial class MainWindow
             row.Children.Add(stop);
         }
         return row;
+    }
+
+    private async Task CancelIrohTransfer(BlipTransfer transfer)
+    {
+        if (diagnosticMode || !transfer.CanCancelIroh || irohSession.Snapshot?.Status is not { Authenticated: true } status ||
+            !cancellingBlipSends.Add(transfer.Id)) return;
+        try
+        {
+            await IrohCall(new { action = "cancel", owner = status.UserId + ":" + status.DeviceId, id = transfer.Id });
+            ResolveIncomingNotice(transfer.Id);
+        }
+        catch (Exception error) { ShowIncomingFailure(transfer.Id, error.Message); Error(error); }
+        finally
+        {
+            cancellingBlipSends.Remove(transfer.Id);
+            await RefreshTransport(irohSession, true);
+        }
     }
 
     private async Task CancelBlipSend(BlipTransfer transfer, bool queuedRelay)

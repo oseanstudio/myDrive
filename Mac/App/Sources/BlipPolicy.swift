@@ -66,12 +66,25 @@ struct BlipTransfer: Identifiable, Codable, Equatable {
         dismissed != true && !completed &&
             ["Created", "InviteRequested", "Invited", "Pending", "Active", "Paused", "ResumeRequested"].contains(status)
     }
+    var canCancelIroh: Bool { isLive && ["Pending", "Active", "Invited"].contains(status) }
+    var sendCaption: String {
+        switch status {
+        case "Invited": return "Waiting for acceptance"
+        case "Paused": return "Stored on relay"
+        case "Active": return "Sending"
+        default: return "Connecting"
+        }
+    }
     var pending: Bool { direction == "Incoming" && status == "Invited" && !has_error && dismissed != true }
     var receivingBytes: Bool {
         direction == "Incoming" && !has_error && ["Pending", "Active", "Paused", "ResumeRequested"].contains(status)
     }
     var byteLabel: String {
         let bytes = max(0, progress ?? 0)
+        if direction == "Outgoing" {
+            guard let total = total_bytes, total > 0 else { return "Preparing transfer" }
+            return "\(min(bytes, total).formatted()) / \(total.formatted()) bytes sent"
+        }
         guard let total = total_bytes, total > 0 else {
             return "\(bytes.formatted()) bytes received · total unavailable"
         }

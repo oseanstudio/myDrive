@@ -197,6 +197,10 @@ struct BlipReceiveNoticeView: View {
                         if transfer.pending && !receiver.receiving.contains(transfer.id) {
                             Button("Receive") { receiver.receive(transfer) }
                         }
+                        if receiver.iroh && transfer.canCancelIroh {
+                            Button("Cancel") { receiver.cancelSend(transfer) }
+                                .disabled(receiver.cancellingSends.contains(transfer.id))
+                        }
                         if !showingDetails { Button(receiver.iroh ? "Show in Iroh" : "Show in Blip", action: openTransfers) }
                     }.controlSize(.small)
                 }
@@ -238,7 +242,8 @@ struct BlipReceiveProgress: View {
     var starting = false
 
     var body: some View {
-        let moving = transfer.receivingBytes || starting
+        let outgoing = transfer.direction == "Outgoing"
+        let moving = transfer.receivingBytes || starting || (outgoing && transfer.canCancelIroh)
         let stopped = transfer.has_error || transfer.status == "Cancelled"
         let total = transfer.total_bytes ?? 0
         let bytes = max(0, transfer.progress ?? 0)
@@ -246,9 +251,9 @@ struct BlipReceiveProgress: View {
             VStack(alignment: .leading, spacing: 3) {
                 if total > 0 {
                     ProgressView(value: Double(min(bytes, total)), total: Double(total))
-                        .accessibilityLabel("Incoming transfer progress")
+                        .accessibilityLabel(outgoing ? "Outgoing transfer progress" : "Incoming transfer progress")
                 } else if moving && transfer.status != "Paused" {
-                    ProgressView().progressViewStyle(.linear).accessibilityLabel("Receiving data")
+                    ProgressView().progressViewStyle(.linear).accessibilityLabel(outgoing ? "Sending data" : "Receiving data")
                 }
                 Text(transfer.byteLabel).font(.system(size: 11)).foregroundStyle(.secondary)
             }

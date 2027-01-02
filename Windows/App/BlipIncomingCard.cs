@@ -11,6 +11,7 @@ internal sealed class BlipIncomingCard : UserControl
     private readonly TextBlock details = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly TextBlock bytes = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap };
     private readonly ProgressBar progress = new() { Height = 6 };
+    private readonly Button cancel = new() { Content = "Cancel", MinHeight = 28 };
     private readonly Button receive = new() { Content = "Receive", MinHeight = 28 };
     private readonly Button open = new() { Content = "Show in Blip", MinHeight = 28 };
     internal BlipReceivedCard FileCard { get; }
@@ -23,7 +24,7 @@ internal sealed class BlipIncomingCard : UserControl
     public event Action<bool>? MenuActive;
 
     public BlipIncomingCard(Func<nint> owner, Action<BlipTransfer> accept, Action<BlipTransfer> show,
-                            Action settings, bool inline)
+                            Action settings, bool inline, Action<BlipTransfer>? cancelIroh = null)
     {
         var content = new StackPanel { Spacing = 5 };
         var header = new Grid { ColumnSpacing = 4 };
@@ -53,7 +54,8 @@ internal sealed class BlipIncomingCard : UserControl
         receive.Click += (_, _) => { if (Transfer is { } value) accept(value); };
         open.Click += (_, _) => { if (Transfer is { } value) show(value); };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        actions.Children.Add(receive); actions.Children.Add(open);
+        cancel.Click += (_, _) => { if (Transfer is { CanCancelIroh: true } value) cancelIroh?.Invoke(value); };
+        actions.Children.Add(receive); actions.Children.Add(cancel); actions.Children.Add(open);
         content.Children.Add(actions);
         Content = content;
     }
@@ -70,6 +72,7 @@ internal sealed class BlipIncomingCard : UserControl
 
     public void Update(BlipTransfer transfer, string name, bool auto, bool detail = false, bool iroh = false)
     {
+        cancel.Visibility = iroh && transfer.CanCancelIroh ? Visibility.Visible : Visibility.Collapsed;
         open.Content = iroh ? "Show in Iroh" : "Show in Blip";
         if (Transfer?.Id != transfer.Id || Transfer?.Status != transfer.Status || Transfer?.HasError != transfer.HasError)
             failure = null;
@@ -111,6 +114,8 @@ internal sealed class BlipIncomingCard : UserControl
         progress.IsIndeterminate = active && !value.HasByteTotal && value.Status != "Paused";
         progress.Maximum = Math.Max(1, value.TotalBytes);
         progress.Value = Math.Clamp(value.Progress, 0, Math.Max(1, value.TotalBytes));
-        bytes.Text = value.ByteLabel;
+        bytes.Text = value.Direction == "Outgoing"
+            ? (value.HasByteTotal ? $"{value.Progress:N0} / {value.TotalBytes:N0} bytes sent" : "Preparing transfer")
+            : value.ByteLabel;
     }
 }

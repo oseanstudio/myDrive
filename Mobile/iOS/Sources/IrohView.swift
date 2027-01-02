@@ -188,7 +188,7 @@ struct IrohView: View {
                         let peer = snapshot?.devices?.first { $0.peer == item.peer }
                         Text([item.direction, peer?.name ?? "Device", item.status == "Paused" ? "Stored on relay" : item.status].joined(separator: " ? "))
                             .font(.caption).foregroundStyle(.secondary)
-                        if item.status == "Active", item.total_bytes > 0 {
+                        if ["Pending", "Active"].contains(item.status), item.total_bytes > 0 {
                             ProgressView(value: Double(item.progress), total: Double(item.total_bytes))
                         }
                         if item.direction == "Incoming" && item.status == "Invited" {
@@ -214,7 +214,8 @@ struct IrohView: View {
             guard phase == .active else { return }
             while !Task.isCancelled {
                 await poll()
-                try? await Task.sleep(for: .seconds(2))
+                let moving = snapshot?.transfers?.contains { $0.status == "Active" } == true
+                try? await Task.sleep(for: moving ? .milliseconds(400) : .seconds(2))
             }
         }
     }
